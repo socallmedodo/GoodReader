@@ -397,14 +397,14 @@ private fun ReaderScreen(
                 val fontDir = java.io.File(context.filesDir, "reader-fonts").apply { mkdirs() }
                 val sourceName = uri.displayName(context)?.substringAfterLast('/') ?: "custom-font.ttf"
                 val extension = sourceName.substringAfterLast('.', "ttf").lowercase()
-                require(extension in setOf("ttf", "otf")) { "فقط Typeface‌های TTF و OTF پشتیبانی می‌شوند." }
+                require(extension in setOf("ttf", "otf")) { "Only TTF and OTF fonts are supported." }
                 val target = java.io.File(fontDir, "goodreader-font.$extension")
-                val input = context.contentResolver.openInputStream(uri) ?: error("فایل Typeface باز نشد.")
+                val input = context.contentResolver.openInputStream(uri) ?: error("Could not open font file.")
                 input.use { source -> target.outputStream().use { output -> source.copyTo(output) } }
                 Typeface.createFromFile(target)
                 onSettingsChange(settings.copy(fontFamily = "custom:${target.absolutePath}"))
             }.onFailure { error ->
-                android.widget.Toast.makeText(context, error.message ?: "Typeface قابل بارگذاری نیست.", android.widget.Toast.LENGTH_LONG).show()
+                android.widget.Toast.makeText(context, error.message ?: "Could not load this font.", android.widget.Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -541,7 +541,7 @@ private fun ReaderScreen(
     if (showSearch && content != null) {
         AlertDialog(
             onDismissRequest = { showSearch = false },
-            title = { Text("Search در کتاب") },
+            title = { Text("Search in book") },
             text = {
                 OutlinedTextField(value = searchText, onValueChange = { searchText = it },
                     singleLine = true, placeholder = { Text("Search phrase") })
@@ -867,7 +867,7 @@ private fun PdfReader(
         } else if (image == null) {
             CircularProgressIndicator(color = BrandAccent)
         } else {
-            Image(bitmap = image.asImageBitmap(), contentDescription = "صفحه ${pageIndex + 1} از فایل PDF",
+            Image(bitmap = image.asImageBitmap(), contentDescription = "Page ${pageIndex + 1} of PDF",
                 modifier = Modifier.fillMaxSize().graphicsLayer(scaleX = zoom, scaleY = zoom, translationX = panX, translationY = panY),
                 colorFilter = pdfColorFilter,
                 contentScale = androidx.compose.ui.layout.ContentScale.Fit)
@@ -924,7 +924,7 @@ private fun ReaderSettingsSheet(
             }
             Spacer(Modifier.height(4.dp))
             OutlinedButton(onClick = onPickFont, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) {
-                Text(if (settings.fontFamily.startsWith("custom:")) "تغییر Typeface دلخواه" else "انتخاب Typeface فارسی (TTF / OTF)")
+                Text(if (settings.fontFamily.startsWith("custom:")) "Change custom font" else "Choose a font (TTF / OTF)")
             }
             Spacer(Modifier.height(10.dp))
             SettingLabel("Line spacing · ${String.format("%.1f", settings.lineSpacing)}")
@@ -939,12 +939,12 @@ private fun ReaderSettingsSheet(
                 PaletteChip("Sepia", ReaderPalette.SEPIA, settings.palette) { onChange(settings.copy(palette = it)) }
                 PaletteChip("Night", ReaderPalette.NIGHT, settings.palette) { onChange(settings.copy(palette = it)) }
             }
-            SettingLabel("Page warmth · ${(settings.warmth * 100).roundToInt()}٪")
+            SettingLabel("Page warmth · ${(settings.warmth * 100).roundToInt()}%")
             Slider(value = settings.warmth, onValueChange = { onChange(settings.copy(warmth = it)) }, valueRange = 0f..1f)
-            SettingLabel("Page brightness · ${(settings.brightness * 100).roundToInt()}٪")
+            SettingLabel("Page brightness · ${(settings.brightness * 100).roundToInt()}%")
             Slider(value = settings.brightness, onValueChange = { onChange(settings.copy(brightness = it)) }, valueRange = 0.1f..1f)
             Spacer(Modifier.height(10.dp))
-            Text("Typeface‌های داخلی دستگاه و فایل‌های Typeface دلخواه با پسوند TTF و OTF پشتیبانی می‌شوند.",
+            Text("System fonts and custom TTF / OTF files are supported.",
                 color = Color(0xFF777168), fontSize = 12.sp, lineHeight = 18.sp)
             Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text("Keep screen on while reading", fontSize = 13.sp, color = BrandInk)
