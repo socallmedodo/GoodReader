@@ -5,7 +5,11 @@ plugins {
 
 android {
     namespace = "com.goodreader.app"
-    compileSdk = 37
+    compileSdk {
+    version = release(37) {
+        minorApiLevel = 1
+    }
+}
 
     defaultConfig {
         applicationId = "com.goodreader.app"
