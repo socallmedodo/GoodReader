@@ -128,9 +128,9 @@ import com.goodreader.app.model.ReaderSettings
 import java.io.Closeable
 import kotlin.math.roundToInt
 
-private val BrandInk = Color(0xFF252A33)
-private val BrandAccent = Color(0xFFB36B43)
-private val AppBackground = Color(0xFFF7F5F0)
+private val BrandInk = Color(0xFF17211D)
+private val BrandAccent = Color(0xFFAA8054)
+private val AppBackground = Color(0xFFF3F0E8)
 
 @Composable
 fun GoodReaderApp() {
@@ -152,7 +152,7 @@ fun GoodReaderApp() {
         try {
             loadedBook = DocumentImporter.load(context, Uri.parse(book.uri), "${book.title}.${book.format}")
         } catch (error: Exception) {
-            snackbar.showSnackbar(error.message ?: "باز کردن فایل ممکن نشد.")
+            snackbar.showSnackbar(error.message ?: "Could not open this file.")
             selectedBookId = null
         } finally {
             loading = false
@@ -164,7 +164,7 @@ fun GoodReaderApp() {
             runCatching {
                 context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
-            val name = uri.displayName(context) ?: "کتاب جدید.txt"
+            val name = uri.displayName(context) ?: "New book.txt"
             val format = name.substringAfterLast('.', "txt").lowercase()
             val book = LibraryBook(uri = uri.toString(), title = name.substringBeforeLast('.', name), format = format)
             library = repository.addOrTouch(book)
@@ -184,7 +184,7 @@ fun GoodReaderApp() {
             secondary = Color(0xFF6D7B72),
         ),
     ) {
-        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
             if (activeBook == null) {
                 LibraryScreen(
                     books = library,
@@ -227,129 +227,139 @@ private fun LibraryScreen(
     var query by rememberSaveable { mutableStateOf("") }
     var showDeleteFor by remember { mutableStateOf<LibraryBook?>(null) }
     val filtered = books.filter { it.title.contains(query, ignoreCase = true) || it.format.contains(query, ignoreCase = true) }
-
+    val recentBook = books.firstOrNull()
     Scaffold(
         containerColor = AppBackground,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         floatingActionButton = {
-            Button(onClick = onImport, shape = RoundedCornerShape(18.dp), contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp)) {
+            Button(onClick = onImport, shape = RoundedCornerShape(18.dp),
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 15.dp),
+                elevation = androidx.compose.material3.ButtonDefaults.buttonElevation(defaultElevation = 5.dp)) {
                 Icon(Icons.Default.Add, contentDescription = null)
-                Spacer(Modifier.width(8.dp))
-                Text("افزودن کتاب")
+                Spacer(Modifier.width(9.dp))
+                Text("IMPORT BOOK", fontSize = 12.sp, letterSpacing = 1.sp, fontWeight = FontWeight.Bold)
             }
         },
     ) { padding ->
-        Column(
-            modifier = Modifier.fillMaxSize().padding(padding)
-                .padding(start = 22.dp, end = 22.dp, top = 12.dp),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier.fillMaxWidth()) {
-                Column {
-                    Text("GoodReader", fontSize = 29.sp, fontWeight = FontWeight.Bold, color = BrandInk)
-                    Text("فضای شخصی برای خواندن", fontSize = 13.sp, color = Color(0xFF7F7C75))
-                }
-                Box(Modifier.size(48.dp).clip(CircleShape).background(Color(0xFFE9DED2)), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Filled.MenuBook, contentDescription = null, tint = BrandAccent, modifier = Modifier.size(25.dp))
-                }
-            }
-            Spacer(Modifier.height(24.dp))
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(24.dp),
-                colors = CardDefaults.cardColors(containerColor = Color(0xFFEDE7DE)),
-            ) {
-                Row(Modifier.fillMaxWidth().padding(19.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("کتابخانهٔ تو", fontSize = 19.sp, fontWeight = FontWeight.SemiBold, color = BrandInk)
-                        Spacer(Modifier.height(4.dp))
-                        Text(if (books.isEmpty()) "اولین کتابت را وارد کن" else "${books.size} عنوان در کتابخانه", color = Color(0xFF716B63), fontSize = 13.sp)
-                    }
-                    Text("${books.size}", fontSize = 31.sp, fontWeight = FontWeight.Bold, color = BrandAccent)
-                }
-            }
-            Spacer(Modifier.height(18.dp))
-            OutlinedTextField(
-                value = query,
-                onValueChange = { query = it },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-                placeholder = { Text("جست‌وجو در کتابخانه") },
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                shape = RoundedCornerShape(17.dp),
-            )
-            Spacer(Modifier.height(17.dp))
+        Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 20.dp).padding(top = 18.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("کتاب‌ها", fontSize = 19.sp, fontWeight = FontWeight.Bold, color = BrandInk)
-                Text("اخیراً خوانده‌شده", fontSize = 12.sp, color = Color(0xFF8A8178))
+                Column {
+                    Text("GOODREADER", fontSize = 11.sp, letterSpacing = 2.4.sp, fontWeight = FontWeight.Bold, color = BrandAccent)
+                    Spacer(Modifier.height(5.dp))
+                    Text("Your library", fontSize = 30.sp, fontWeight = FontWeight.Bold, color = BrandInk)
+                    Text("A little more room for good books.", fontSize = 13.sp, color = Color(0xFF77766F))
+                }
+                Box(Modifier.size(52.dp).clip(RoundedCornerShape(17.dp)).background(BrandInk), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Filled.MenuBook, contentDescription = "GoodReader", tint = Color(0xFFF5EFE4), modifier = Modifier.size(27.dp))
+                }
             }
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(22.dp))
+            Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(25.dp),
+                colors = CardDefaults.cardColors(containerColor = BrandInk),
+                elevation = CardDefaults.cardElevation(defaultElevation = 7.dp)) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 21.dp, vertical = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("YOUR READING SPACE", fontSize = 10.sp, letterSpacing = 1.8.sp, color = Color(0xFFC9B99F), fontWeight = FontWeight.SemiBold)
+                        Spacer(Modifier.height(8.dp))
+                        Text(if (books.isEmpty()) "Start with one good book." else "${books.size} books, one library.",
+                            fontSize = 18.sp, color = Color(0xFFF8F3E9), fontWeight = FontWeight.SemiBold)
+                        Spacer(Modifier.height(4.dp))
+                        Text("Everything you read, in one place.", fontSize = 12.sp, color = Color(0xFFB8B8AD))
+                    }
+                    Text(books.size.toString().padStart(2, '0'), fontSize = 42.sp, color = Color(0xFFD4B78D), fontWeight = FontWeight.Light)
+                }
+            }
+            if (recentBook != null) {
+                Spacer(Modifier.height(18.dp))
+                Text("PICK UP WHERE YOU LEFT OFF", fontSize = 10.sp, letterSpacing = 1.6.sp, color = Color(0xFF77766F), fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(9.dp))
+                Card(Modifier.fillMaxWidth().clickable { onOpen(recentBook) }, shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color.White),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)) {
+                    Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.width(48.dp).height(62.dp).clip(RoundedCornerShape(8.dp)).background(coverColor(recentBook.format)),
+                            contentAlignment = Alignment.Center) {
+                            Icon(Icons.Filled.MenuBook, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
+                        }
+                        Spacer(Modifier.width(13.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(recentBook.title, fontSize = 15.sp, maxLines = 1, fontWeight = FontWeight.SemiBold, color = BrandInk)
+                            Spacer(Modifier.height(4.dp))
+                            Text("${(recentBook.progress * 100).roundToInt()}% completed  ·  ${recentBook.format.uppercase()}",
+                                fontSize = 11.sp, color = Color(0xFF85847D))
+                            Spacer(Modifier.height(9.dp))
+                            Box(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(Color(0xFFECE9E2))) {
+                                Box(Modifier.fillMaxWidth(recentBook.progress.coerceIn(0f, 1f)).height(4.dp).clip(CircleShape).background(BrandAccent))
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(19.dp))
+            OutlinedTextField(value = query, onValueChange = { query = it }, modifier = Modifier.fillMaxWidth(),
+                singleLine = true, placeholder = { Text("Search your library") },
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) }, shape = RoundedCornerShape(17.dp),
+                colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = Color.White, unfocusedContainerColor = Color.White,
+                    focusedBorderColor = BrandAccent, unfocusedBorderColor = Color(0xFFE8E3DA)))
+            Spacer(Modifier.height(18.dp))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("All books", fontSize = 19.sp, fontWeight = FontWeight.Bold, color = BrandInk)
+                Text("${filtered.size} TITLES", fontSize = 10.sp, letterSpacing = 1.2.sp, color = Color(0xFF8A887F))
+            }
+            Spacer(Modifier.height(10.dp))
             if (filtered.isEmpty()) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Icon(Icons.Filled.MenuBook, contentDescription = null, tint = Color(0xFFB7A99A), modifier = Modifier.size(46.dp))
                         Spacer(Modifier.height(12.dp))
-                        Text(if (books.isEmpty()) "هنوز کتابی اینجا نیست" else "نتیجه‌ای پیدا نشد", color = Color(0xFF777168))
-                        Text("EPUB، PDF، DOCX یا فایل متنی را اضافه کن", color = Color(0xFF999188), fontSize = 12.sp)
+                        Text(if (books.isEmpty()) "Your library is waiting." else "No matching books", color = Color(0xFF77766F), fontWeight = FontWeight.SemiBold)
+                        Text("Import an EPUB, PDF or document to get started.", color = Color(0xFF99968E), fontSize = 12.sp)
                     }
                 }
             } else {
-                LazyColumn(contentPadding = PaddingValues(bottom = 94.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    items(filtered, key = { it.id }) { book ->
-                        BookRow(book = book, onClick = { onOpen(book) }, onLongClick = { showDeleteFor = book })
-                    }
+                LazyColumn(contentPadding = PaddingValues(bottom = 104.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
+                    items(filtered, key = { it.id }) { book -> BookRow(book, { onOpen(book) }, { showDeleteFor = book }) }
                 }
             }
         }
     }
-
     showDeleteFor?.let { book ->
-        AlertDialog(
-            onDismissRequest = { showDeleteFor = null },
-            title = { Text("حذف از کتابخانه؟") },
-            text = { Text("«${book.title}» فقط از فهرست GoodReader حذف می‌شود؛ فایل اصلی پاک نخواهد شد.") },
-            confirmButton = {
-                TextButton(onClick = { onRemove(book); showDeleteFor = null }) { Text("حذف") }
-            },
-            dismissButton = { TextButton(onClick = { showDeleteFor = null }) { Text("انصراف") } },
-        )
+        AlertDialog(onDismissRequest = { showDeleteFor = null },
+            title = { Text("Remove from library?") },
+            text = { Text("\"${book.title}\" will be removed from GoodReader. The original file will stay on your device.") },
+            confirmButton = { TextButton(onClick = { onRemove(book); showDeleteFor = null }) { Text("Remove") } },
+            dismissButton = { TextButton(onClick = { showDeleteFor = null }) { Text("Cancel") } })
     }
 }
 
 @Composable
 private fun BookRow(book: LibraryBook, onClick: () -> Unit, onLongClick: () -> Unit) {
-    Card(
-        modifier = Modifier.fillMaxWidth().combinedClickable(onClick = onClick, onLongClick = onLongClick),
-        shape = RoundedCornerShape(19.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-    ) {
+    Card(Modifier.fillMaxWidth().combinedClickable(onClick = onClick, onLongClick = onLongClick),
+        shape = RoundedCornerShape(19.dp), colors = CardDefaults.cardColors(containerColor = Color.White),
+        elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)) {
         Row(Modifier.fillMaxWidth().padding(13.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                Modifier.width(55.dp).height(72.dp).clip(RoundedCornerShape(9.dp))
-                    .background(coverColor(book.format)),
-                contentAlignment = Alignment.Center,
-            ) {
+            Box(Modifier.width(55.dp).height(72.dp).clip(RoundedCornerShape(9.dp)).background(coverColor(book.format)),
+                contentAlignment = Alignment.Center) {
                 Icon(Icons.Filled.MenuBook, contentDescription = null, tint = Color.White, modifier = Modifier.size(27.dp))
             }
             Spacer(Modifier.width(13.dp))
             Column(Modifier.weight(1f)) {
                 Text(book.title, fontSize = 15.sp, maxLines = 2, fontWeight = FontWeight.SemiBold, color = BrandInk)
                 Spacer(Modifier.height(4.dp))
-                Text(book.format.uppercase(), fontSize = 10.sp, letterSpacing = 1.sp, color = Color(0xFF8A837A))
+                Text(book.format.uppercase(), fontSize = 10.sp, letterSpacing = 1.2.sp, color = Color(0xFF8A837A))
                 Spacer(Modifier.height(9.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.weight(1f).height(4.dp).clip(CircleShape).background(Color(0xFFECE8E2))) {
                         Box(Modifier.fillMaxWidth(book.progress.coerceIn(0f, 1f)).height(4.dp).clip(CircleShape).background(BrandAccent))
                     }
                     Spacer(Modifier.width(8.dp))
-                    Text("${(book.progress * 100).roundToInt()}٪", fontSize = 10.sp, color = Color(0xFF8A837A))
+                    Text("${(book.progress * 100).roundToInt()}%", fontSize = 10.sp, color = Color(0xFF8A837A))
                 }
             }
         }
     }
 }
-
 private fun coverColor(format: String): Color = when (format.lowercase()) {
     "pdf" -> Color(0xFF8B5C4E)
     "epub" -> Color(0xFF58766D)
@@ -387,14 +397,14 @@ private fun ReaderScreen(
                 val fontDir = java.io.File(context.filesDir, "reader-fonts").apply { mkdirs() }
                 val sourceName = uri.displayName(context)?.substringAfterLast('/') ?: "custom-font.ttf"
                 val extension = sourceName.substringAfterLast('.', "ttf").lowercase()
-                require(extension in setOf("ttf", "otf")) { "فقط فونت‌های TTF و OTF پشتیبانی می‌شوند." }
+                require(extension in setOf("ttf", "otf")) { "فقط Typeface‌های TTF و OTF پشتیبانی می‌شوند." }
                 val target = java.io.File(fontDir, "goodreader-font.$extension")
-                val input = context.contentResolver.openInputStream(uri) ?: error("فایل فونت باز نشد.")
+                val input = context.contentResolver.openInputStream(uri) ?: error("فایل Typeface باز نشد.")
                 input.use { source -> target.outputStream().use { output -> source.copyTo(output) } }
                 Typeface.createFromFile(target)
                 onSettingsChange(settings.copy(fontFamily = "custom:${target.absolutePath}"))
             }.onFailure { error ->
-                android.widget.Toast.makeText(context, error.message ?: "فونت قابل بارگذاری نیست.", android.widget.Toast.LENGTH_LONG).show()
+                android.widget.Toast.makeText(context, error.message ?: "Typeface قابل بارگذاری نیست.", android.widget.Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -448,23 +458,23 @@ private fun ReaderScreen(
                     }
                 },
                 navigationIcon = {
-                    IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "بازگشت", tint = colors.foreground) }
+                    IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = colors.foreground) }
                 },
                 actions = {
                     Box {
                         IconButton(onClick = { showContents = true }, enabled = content?.chapters?.isNotEmpty() == true) {
-                            Icon(Icons.Filled.MenuBook, contentDescription = "فهرست فصل‌ها", tint = colors.foreground)
+                            Icon(Icons.Filled.MenuBook, contentDescription = "Table of contents", tint = colors.foreground)
                         }
                     }
                     IconButton(onClick = { showSearch = true }, enabled = content?.text?.isNotEmpty() == true) {
-                        Icon(Icons.Default.Search, contentDescription = "جست‌وجو", tint = colors.foreground)
+                        Icon(Icons.Default.Search, contentDescription = "Search", tint = colors.foreground)
                     }
                     IconButton(onClick = { onBookmark(currentProgress) }) {
                         Icon(if (book.bookmarked) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
-                            contentDescription = "نشانک", tint = BrandAccent)
+                            contentDescription = "Bookmark", tint = BrandAccent)
                     }
                     IconButton(onClick = { showSettings = true }) {
-                        Icon(Icons.Default.Settings, contentDescription = "تنظیمات مطالعه", tint = colors.foreground)
+                        Icon(Icons.Default.Settings, contentDescription = "Reading settings", tint = colors.foreground)
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = colors.background),
@@ -485,8 +495,8 @@ private fun ReaderScreen(
                         colors = SliderDefaults.colors(thumbColor = BrandAccent, activeTrackColor = BrandAccent),
                     )
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("${(currentProgress * 100).roundToInt()}٪", fontSize = 10.sp, color = colors.secondary)
-                        Text(if (book.format == "pdf" || settings.mode == ReaderMode.PAGE) "ورق‌زدن" else "اسکرول", fontSize = 10.sp, color = colors.secondary)
+                        Text("${(currentProgress * 100).roundToInt()}%", fontSize = 10.sp, color = colors.secondary)
+                        Text(if (book.format == "pdf" || settings.mode == ReaderMode.PAGE) "Page mode" else "Scroll mode", fontSize = 10.sp, color = colors.secondary)
                     }
                 }
             }
@@ -495,7 +505,7 @@ private fun ReaderScreen(
         Box(Modifier.fillMaxSize().padding(padding).background(colors.background)) {
             when {
                 loading -> CircularProgressIndicator(Modifier.align(Alignment.Center), color = BrandAccent)
-                content == null -> Text("فایل آمادهٔ نمایش نیست.", Modifier.align(Alignment.Center), color = colors.foreground)
+                content == null -> Text("This file is not ready to display.", Modifier.align(Alignment.Center), color = colors.foreground)
                 content.format == "pdf" -> PdfReader(
                     uri = Uri.parse(book.uri),
                     initialProgress = book.progress,
@@ -531,10 +541,10 @@ private fun ReaderScreen(
     if (showSearch && content != null) {
         AlertDialog(
             onDismissRequest = { showSearch = false },
-            title = { Text("جست‌وجو در کتاب") },
+            title = { Text("Search در کتاب") },
             text = {
                 OutlinedTextField(value = searchText, onValueChange = { searchText = it },
-                    singleLine = true, placeholder = { Text("عبارت موردنظر") })
+                    singleLine = true, placeholder = { Text("Search phrase") })
             },
             confirmButton = {
                 TextButton(onClick = {
@@ -545,15 +555,15 @@ private fun ReaderScreen(
                     } else {
                         showSearch = false
                     }
-                }) { Text("پیدا کن") }
+                }) { Text("Find") }
             },
-            dismissButton = { TextButton(onClick = { showSearch = false }) { Text("بستن") } },
+            dismissButton = { TextButton(onClick = { showSearch = false }) { Text("Close") } },
         )
     }
     if (showContents && content != null) {
         AlertDialog(
             onDismissRequest = { showContents = false },
-            title = { Text("فهرست فصل‌ها") },
+            title = { Text("Table of contents") },
             text = {
                 LazyColumn(Modifier.height(340.dp)) {
                     items(content.chapters) { chapter ->
@@ -565,7 +575,7 @@ private fun ReaderScreen(
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = { showContents = false }) { Text("بستن") } },
+            confirmButton = { TextButton(onClick = { showContents = false }) { Text("Close") } },
         )
     }
 }
@@ -669,27 +679,32 @@ private fun TextReader(
     )
 
     if (settings.mode == ReaderMode.PAGE) {
-        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-            HorizontalPager(
-                state = pagerState,
-                modifier = Modifier.fillMaxSize(),
-                pageSpacing = 0.dp,
-                contentPadding = PaddingValues(horizontal = 2.dp),
-            ) { page ->
-                Column(
-                    Modifier.fillMaxSize().padding(horizontal = settings.pageMargin.dp, vertical = 34.dp),
-                    verticalArrangement = Arrangement.Top,
-                ) {
-                    Text(pages.getOrNull(page)?.text.orEmpty(), style = textStyle, modifier = Modifier.fillMaxWidth())
+        Box(Modifier.fillMaxSize()) {
+            HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize(),
+                pageSpacing = 14.dp, contentPadding = PaddingValues(horizontal = 18.dp)) { page ->
+                Card(Modifier.fillMaxSize().padding(vertical = 18.dp), shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = colors.background),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 5.dp)) {
+                    Column(Modifier.fillMaxSize().padding(horizontal = settings.pageMargin.dp, vertical = 28.dp)) {
+                        androidx.compose.foundation.text.selection.SelectionContainer {
+                            Text(pages.getOrNull(page)?.text.orEmpty(), style = textStyle, modifier = Modifier.fillMaxWidth())
+                        }
+                    }
                 }
+            }
+            Surface(Modifier.align(Alignment.BottomCenter).padding(bottom = 7.dp),
+                shape = RoundedCornerShape(20.dp), color = colors.background.copy(alpha = 0.94f), shadowElevation = 3.dp) {
+                Text("PAGE ${pagerState.currentPage + 1}  /  ${pages.size}",
+                    Modifier.padding(horizontal = 14.dp, vertical = 6.dp), fontSize = 10.sp,
+                    letterSpacing = 1.2.sp, fontWeight = FontWeight.SemiBold, color = colors.secondary)
             }
         }
     } else {
-        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-            LazyColumn(state = scrollState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(
-                start = settings.pageMargin.dp, end = settings.pageMargin.dp, top = 30.dp, bottom = 36.dp,
-            )) {
-                item {
+        LazyColumn(state = scrollState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(
+            start = settings.pageMargin.dp, end = settings.pageMargin.dp, top = 30.dp, bottom = 36.dp,
+        )) {
+            item {
+                androidx.compose.foundation.text.selection.SelectionContainer {
                     Text(content.text, style = textStyle, modifier = Modifier.fillMaxWidth())
                 }
             }
@@ -796,7 +811,7 @@ private fun PdfReader(
         val result = runCatching {
             withContext(Dispatchers.IO) {
                 val descriptor = context.contentResolver.openFileDescriptor(uri, "r")
-                    ?: throw IllegalArgumentException("PDF باز نشد.")
+                    ?: throw IllegalArgumentException("Could not open PDF.")
                 try {
                     PdfSession(descriptor, PdfRenderer(descriptor))
                 } catch (error: Exception) {
@@ -808,9 +823,9 @@ private fun PdfReader(
         result.onSuccess { session ->
             sessionState.value = session
             pageCount = session.pageCount
-            if (pageCount == 0) pdfError = "این فایل صفحهٔ قابل‌نمایشی ندارد."
+            if (pageCount == 0) pdfError = "This PDF has no displayable pages."
             pageIndex = (initialProgress.coerceIn(0f, 1f) * (pageCount - 1).coerceAtLeast(0)).roundToInt()
-        }.onFailure { error -> pdfError = error.message ?: "بازکردن PDF ممکن نشد." }
+        }.onFailure { error -> pdfError = error.message ?: "Could not open PDF." }
     }
     LaunchedEffect(seekVersion, pageCount) {
         if (seekVersion > 0 && pageCount > 0) {
@@ -828,7 +843,7 @@ private fun PdfReader(
             bitmap = rendered
             pdfError = null
             onProgress(pageIndex.toFloat() / (pageCount - 1).coerceAtLeast(1))
-        }.onFailure { error -> pdfError = error.message ?: "رندر صفحهٔ PDF ناموفق بود." }
+        }.onFailure { error -> pdfError = error.message ?: "Could not render this PDF page." }
     }
 
     Box(Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 8.dp)
@@ -888,55 +903,55 @@ private fun ReaderSettingsSheet(
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 22.dp).padding(bottom = 30.dp)) {
-            Text("تنظیمات مطالعه", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = BrandInk)
+            Text("Reading settings", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = BrandInk)
             Spacer(Modifier.height(18.dp))
-            SettingLabel("حالت نمایش")
+            SettingLabel("Reading mode")
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(selected = settings.mode == ReaderMode.PAGE, onClick = { onChange(settings.copy(mode = ReaderMode.PAGE)) }, label = { Text("ورق‌زدن") })
-                FilterChip(selected = settings.mode == ReaderMode.SCROLL, enabled = !isPdf, onClick = { onChange(settings.copy(mode = ReaderMode.SCROLL)) }, label = { Text("اسکرول") })
+                FilterChip(selected = settings.mode == ReaderMode.PAGE, onClick = { onChange(settings.copy(mode = ReaderMode.PAGE)) }, label = { Text("Page mode") })
+                FilterChip(selected = settings.mode == ReaderMode.SCROLL, enabled = !isPdf, onClick = { onChange(settings.copy(mode = ReaderMode.SCROLL)) }, label = { Text("Scroll mode") })
             }
             if (isPdf) {
-                Text("PDF به‌صورت صفحه‌محور نمایش داده می‌شود و امکان بزرگ‌نمایی دو‌انگشتی دارد.", fontSize = 11.sp, color = Color(0xFF777168))
+                Text("PDFs use fixed pages and support pinch-to-zoom.", fontSize = 11.sp, color = Color(0xFF777168))
             }
             Spacer(Modifier.height(12.dp))
-            SettingLabel("اندازهٔ نوشته · ${settings.fontSize.roundToInt()}")
+            SettingLabel("Text size · ${settings.fontSize.roundToInt()}")
             Slider(value = settings.fontSize, onValueChange = { onChange(settings.copy(fontSize = it)) }, valueRange = 14f..36f, steps = 21)
-            SettingLabel("فونت")
+            SettingLabel("Typeface")
             Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                FilterChip(selected = settings.fontFamily == "serif", onClick = { onChange(settings.copy(fontFamily = "serif")) }, label = { Text("سریف") })
-                FilterChip(selected = settings.fontFamily == "sans", onClick = { onChange(settings.copy(fontFamily = "sans")) }, label = { Text("سنس") })
-                FilterChip(selected = settings.fontFamily == "mono", onClick = { onChange(settings.copy(fontFamily = "mono")) }, label = { Text("یکنواخت") })
+                FilterChip(selected = settings.fontFamily == "serif", onClick = { onChange(settings.copy(fontFamily = "serif")) }, label = { Text("Serif") })
+                FilterChip(selected = settings.fontFamily == "sans", onClick = { onChange(settings.copy(fontFamily = "sans")) }, label = { Text("Sans") })
+                FilterChip(selected = settings.fontFamily == "mono", onClick = { onChange(settings.copy(fontFamily = "mono")) }, label = { Text("Mono") })
             }
             Spacer(Modifier.height(4.dp))
             OutlinedButton(onClick = onPickFont, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) {
-                Text(if (settings.fontFamily.startsWith("custom:")) "تغییر فونت دلخواه" else "انتخاب فونت فارسی (TTF / OTF)")
+                Text(if (settings.fontFamily.startsWith("custom:")) "تغییر Typeface دلخواه" else "انتخاب Typeface فارسی (TTF / OTF)")
             }
             Spacer(Modifier.height(10.dp))
-            SettingLabel("فاصلهٔ خطوط · ${String.format("%.1f", settings.lineSpacing)}")
+            SettingLabel("Line spacing · ${String.format("%.1f", settings.lineSpacing)}")
             Slider(value = settings.lineSpacing, onValueChange = { onChange(settings.copy(lineSpacing = it)) }, valueRange = 1.25f..2.2f)
-            SettingLabel("حاشیهٔ صفحه · ${settings.pageMargin.roundToInt()}")
+            SettingLabel("Page margin · ${settings.pageMargin.roundToInt()}")
             Slider(value = settings.pageMargin, onValueChange = { onChange(settings.copy(pageMargin = it)) }, valueRange = 8f..42f)
             Spacer(Modifier.height(8.dp))
-            SettingLabel("رنگ صفحه")
+            SettingLabel("Page theme")
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                PaletteChip("سفید", ReaderPalette.WHITE, settings.palette) { onChange(settings.copy(palette = it)) }
-                PaletteChip("کاغذی", ReaderPalette.PAPER, settings.palette) { onChange(settings.copy(palette = it)) }
-                PaletteChip("کرم", ReaderPalette.SEPIA, settings.palette) { onChange(settings.copy(palette = it)) }
-                PaletteChip("شب", ReaderPalette.NIGHT, settings.palette) { onChange(settings.copy(palette = it)) }
+                PaletteChip("White", ReaderPalette.WHITE, settings.palette) { onChange(settings.copy(palette = it)) }
+                PaletteChip("Paper", ReaderPalette.PAPER, settings.palette) { onChange(settings.copy(palette = it)) }
+                PaletteChip("Sepia", ReaderPalette.SEPIA, settings.palette) { onChange(settings.copy(palette = it)) }
+                PaletteChip("Night", ReaderPalette.NIGHT, settings.palette) { onChange(settings.copy(palette = it)) }
             }
-            SettingLabel("گرمی / زردی صفحه · ${(settings.warmth * 100).roundToInt()}٪")
+            SettingLabel("Page warmth · ${(settings.warmth * 100).roundToInt()}٪")
             Slider(value = settings.warmth, onValueChange = { onChange(settings.copy(warmth = it)) }, valueRange = 0f..1f)
-            SettingLabel("روشنایی صفحه · ${(settings.brightness * 100).roundToInt()}٪")
+            SettingLabel("Page brightness · ${(settings.brightness * 100).roundToInt()}٪")
             Slider(value = settings.brightness, onValueChange = { onChange(settings.copy(brightness = it)) }, valueRange = 0.1f..1f)
             Spacer(Modifier.height(10.dp))
-            Text("فونت‌های داخلی دستگاه و فایل‌های فونت دلخواه با پسوند TTF و OTF پشتیبانی می‌شوند.",
+            Text("Typeface‌های داخلی دستگاه و فایل‌های Typeface دلخواه با پسوند TTF و OTF پشتیبانی می‌شوند.",
                 color = Color(0xFF777168), fontSize = 12.sp, lineHeight = 18.sp)
             Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("روشن ماندن صفحه هنگام مطالعه", fontSize = 13.sp, color = BrandInk)
+                Text("Keep screen on while reading", fontSize = 13.sp, color = BrandInk)
                 Switch(checked = settings.keepScreenOn, onCheckedChange = { onChange(settings.copy(keepScreenOn = it)) })
             }
             Spacer(Modifier.height(14.dp))
-            Button(onClick = onDismiss, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) { Text("تمام") }
+            Button(onClick = onDismiss, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) { Text("Done") }
         }
     }
 }
