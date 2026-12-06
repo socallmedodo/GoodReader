@@ -1,0 +1,988 @@
+package com.goodreader.app.ui
+
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.graphics.Bitmap
+import android.graphics.Typeface
+import android.graphics.pdf.PdfRenderer
+import android.net.Uri
+import android.os.ParcelFileDescriptor
+import android.view.WindowManager
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.view.WindowCompat
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.BookmarkBorder
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Divider
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.foundation.gestures.rememberTransformableState
+import androidx.compose.foundation.gestures.transformable
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.withContext
+import com.goodreader.app.data.BookRepository
+import com.goodreader.app.data.DocumentImporter
+import com.goodreader.app.data.displayName
+import com.goodreader.app.model.LibraryBook
+import com.goodreader.app.model.LoadedBook
+import com.goodreader.app.model.ReaderMode
+import com.goodreader.app.model.ReaderPalette
+import com.goodreader.app.model.ReaderSettings
+import java.io.Closeable
+import kotlin.math.roundToInt
+
+private val BrandInk = Color(0xFF252A33)
+private val BrandAccent = Color(0xFFB36B43)
+private val AppBackground = Color(0xFFF7F5F0)
+
+@Composable
+fun GoodReaderApp() {
+    val context = LocalContext.current
+    val repository = remember(context) { BookRepository(context) }
+    var library by remember { mutableStateOf(repository.load()) }
+    var settings by remember { mutableStateOf(loadSettings(context)) }
+    var selectedBookId by rememberSaveable { mutableStateOf<String?>(null) }
+    var loadedBook by remember { mutableStateOf<LoadedBook?>(null) }
+    var loading by remember { mutableStateOf(false) }
+    val snackbar = remember { SnackbarHostState() }
+    val activeBook = library.firstOrNull { it.id == selectedBookId }
+
+    LaunchedEffect(settings) { saveSettings(context, settings) }
+    LaunchedEffect(activeBook?.uri) {
+        val book = activeBook ?: run { loadedBook = null; return@LaunchedEffect }
+        loading = true
+        loadedBook = null
+        try {
+            loadedBook = DocumentImporter.load(context, Uri.parse(book.uri), "${book.title}.${book.format}")
+        } catch (error: Exception) {
+            snackbar.showSnackbar(error.message ?: "باز کردن فایل ممکن نشد.")
+            selectedBookId = null
+        } finally {
+            loading = false
+        }
+    }
+
+    val documentPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            val name = uri.displayName(context) ?: "کتاب جدید.txt"
+            val format = name.substringAfterLast('.', "txt").lowercase()
+            val book = LibraryBook(uri = uri.toString(), title = name.substringBeforeLast('.', name), format = format)
+            library = repository.addOrTouch(book)
+            selectedBookId = library.firstOrNull { it.uri == uri.toString() }?.id
+        }
+    }
+
+    BackHandler(enabled = selectedBookId != null) { selectedBookId = null }
+
+    MaterialTheme(
+        colorScheme = lightColorScheme(
+            primary = BrandAccent,
+            onPrimary = Color.White,
+            background = AppBackground,
+            surface = Color.White,
+            onSurface = BrandInk,
+            secondary = Color(0xFF6D7B72),
+        ),
+    ) {
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+            if (activeBook == null) {
+                LibraryScreen(
+                    books = library,
+                    onImport = { documentPicker.launch(arrayOf("*/*")) },
+                    onOpen = { book -> selectedBookId = book.id },
+                    onRemove = { book -> library = repository.remove(book.id) },
+                    snackbarHostState = snackbar,
+                )
+            } else {
+                ReaderScreen(
+                    book = activeBook,
+                    content = loadedBook,
+                    loading = loading,
+                    settings = settings,
+                    onSettingsChange = { settings = it },
+                    onBack = { selectedBookId = null },
+                    onProgress = { progress ->
+                        library = repository.update(activeBook.id) { it.copy(progress = progress, lastOpened = System.currentTimeMillis()) }
+                    },
+                    onBookmark = { location ->
+                        library = repository.update(activeBook.id) {
+                            it.copy(bookmarked = !it.bookmarked, bookmarkLocation = location)
+                        }
+                    },
+                    snackbarHostState = snackbar,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LibraryScreen(
+    books: List<LibraryBook>,
+    onImport: () -> Unit,
+    onOpen: (LibraryBook) -> Unit,
+    onRemove: (LibraryBook) -> Unit,
+    snackbarHostState: SnackbarHostState,
+) {
+    var query by rememberSaveable { mutableStateOf("") }
+    var showDeleteFor by remember { mutableStateOf<LibraryBook?>(null) }
+    val filtered = books.filter { it.title.contains(query, ignoreCase = true) || it.format.contains(query, ignoreCase = true) }
+
+    Scaffold(
+        containerColor = AppBackground,
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+        floatingActionButton = {
+            Button(onClick = onImport, shape = RoundedCornerShape(18.dp), contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp)) {
+                Icon(Icons.Default.Add, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text("افزودن کتاب")
+            }
+        },
+    ) { padding ->
+        Column(
+            modifier = Modifier.fillMaxSize().padding(padding)
+                .padding(start = 22.dp, end = 22.dp, top = 12.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()) {
+                Column {
+                    Text("GoodReader", fontSize = 29.sp, fontWeight = FontWeight.Bold, color = BrandInk)
+                    Text("فضای شخصی برای خواندن", fontSize = 13.sp, color = Color(0xFF7F7C75))
+                }
+                Box(Modifier.size(48.dp).clip(CircleShape).background(Color(0xFFE9DED2)), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Filled.MenuBook, contentDescription = null, tint = BrandAccent, modifier = Modifier.size(25.dp))
+                }
+            }
+            Spacer(Modifier.height(24.dp))
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(24.dp),
+                colors = CardDefaults.cardColors(containerColor = Color(0xFFEDE7DE)),
+            ) {
+                Row(Modifier.fillMaxWidth().padding(19.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("کتابخانهٔ تو", fontSize = 19.sp, fontWeight = FontWeight.SemiBold, color = BrandInk)
+                        Spacer(Modifier.height(4.dp))
+                        Text(if (books.isEmpty()) "اولین کتابت را وارد کن" else "${books.size} عنوان در کتابخانه", color = Color(0xFF716B63), fontSize = 13.sp)
+                    }
+                    Text("${books.size}", fontSize = 31.sp, fontWeight = FontWeight.Bold, color = BrandAccent)
+                }
+            }
+            Spacer(Modifier.height(18.dp))
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                placeholder = { Text("جست‌وجو در کتابخانه") },
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                shape = RoundedCornerShape(17.dp),
+            )
+            Spacer(Modifier.height(17.dp))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("کتاب‌ها", fontSize = 19.sp, fontWeight = FontWeight.Bold, color = BrandInk)
+                Text("اخیراً خوانده‌شده", fontSize = 12.sp, color = Color(0xFF8A8178))
+            }
+            Spacer(Modifier.height(8.dp))
+            if (filtered.isEmpty()) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(Icons.Filled.MenuBook, contentDescription = null, tint = Color(0xFFB7A99A), modifier = Modifier.size(46.dp))
+                        Spacer(Modifier.height(12.dp))
+                        Text(if (books.isEmpty()) "هنوز کتابی اینجا نیست" else "نتیجه‌ای پیدا نشد", color = Color(0xFF777168))
+                        Text("EPUB، PDF، DOCX یا فایل متنی را اضافه کن", color = Color(0xFF999188), fontSize = 12.sp)
+                    }
+                }
+            } else {
+                LazyColumn(contentPadding = PaddingValues(bottom = 94.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    items(filtered, key = { it.id }) { book ->
+                        BookRow(book = book, onClick = { onOpen(book) }, onLongClick = { showDeleteFor = book })
+                    }
+                }
+            }
+        }
+    }
+
+    showDeleteFor?.let { book ->
+        AlertDialog(
+            onDismissRequest = { showDeleteFor = null },
+            title = { Text("حذف از کتابخانه؟") },
+            text = { Text("«${book.title}» فقط از فهرست GoodReader حذف می‌شود؛ فایل اصلی پاک نخواهد شد.") },
+            confirmButton = {
+                TextButton(onClick = { onRemove(book); showDeleteFor = null }) { Text("حذف") }
+            },
+            dismissButton = { TextButton(onClick = { showDeleteFor = null }) { Text("انصراف") } },
+        )
+    }
+}
+
+@Composable
+private fun BookRow(book: LibraryBook, onClick: () -> Unit, onLongClick: () -> Unit) {
+    Card(
+        modifier = Modifier.fillMaxWidth().combinedClickable(onClick = onClick, onLongClick = onLongClick),
+        shape = RoundedCornerShape(19.dp),
+        colors = CardDefaults.cardColors(containerColor = Color.White),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+    ) {
+        Row(Modifier.fillMaxWidth().padding(13.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier.width(55.dp).height(72.dp).clip(RoundedCornerShape(9.dp))
+                    .background(coverColor(book.format)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Filled.MenuBook, contentDescription = null, tint = Color.White, modifier = Modifier.size(27.dp))
+            }
+            Spacer(Modifier.width(13.dp))
+            Column(Modifier.weight(1f)) {
+                Text(book.title, fontSize = 15.sp, maxLines = 2, fontWeight = FontWeight.SemiBold, color = BrandInk)
+                Spacer(Modifier.height(4.dp))
+                Text(book.format.uppercase(), fontSize = 10.sp, letterSpacing = 1.sp, color = Color(0xFF8A837A))
+                Spacer(Modifier.height(9.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f).height(4.dp).clip(CircleShape).background(Color(0xFFECE8E2))) {
+                        Box(Modifier.fillMaxWidth(book.progress.coerceIn(0f, 1f)).height(4.dp).clip(CircleShape).background(BrandAccent))
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Text("${(book.progress * 100).roundToInt()}٪", fontSize = 10.sp, color = Color(0xFF8A837A))
+                }
+            }
+        }
+    }
+}
+
+private fun coverColor(format: String): Color = when (format.lowercase()) {
+    "pdf" -> Color(0xFF8B5C4E)
+    "epub" -> Color(0xFF58766D)
+    "docx" -> Color(0xFF56708B)
+    else -> Color(0xFF8B7657)
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ReaderScreen(
+    book: LibraryBook,
+    content: LoadedBook?,
+    loading: Boolean,
+    settings: ReaderSettings,
+    onSettingsChange: (ReaderSettings) -> Unit,
+    onBack: () -> Unit,
+    onProgress: (Float) -> Unit,
+    onBookmark: (Float) -> Unit,
+    snackbarHostState: SnackbarHostState,
+) {
+    var showSettings by remember { mutableStateOf(false) }
+    var showSearch by remember { mutableStateOf(false) }
+    var showContents by remember { mutableStateOf(false) }
+    var searchText by remember { mutableStateOf("") }
+    var jumpOffset by remember(book.id) { mutableIntStateOf(-1) }
+    var currentProgress by remember(book.id) { mutableFloatStateOf(book.progress) }
+    var seekProgress by remember(book.id) { mutableFloatStateOf(book.progress) }
+    var seekVersion by remember(book.id) { mutableIntStateOf(0) }
+    val colors = readerColors(settings)
+    val context = LocalContext.current
+    val view = LocalView.current
+    val fontPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) {
+            runCatching {
+                val fontDir = java.io.File(context.filesDir, "reader-fonts").apply { mkdirs() }
+                val sourceName = uri.displayName(context)?.substringAfterLast('/') ?: "custom-font.ttf"
+                val extension = sourceName.substringAfterLast('.', "ttf").lowercase()
+                require(extension in setOf("ttf", "otf")) { "فقط فونت‌های TTF و OTF پشتیبانی می‌شوند." }
+                val target = java.io.File(fontDir, "goodreader-font.$extension")
+                val input = context.contentResolver.openInputStream(uri) ?: error("فایل فونت باز نشد.")
+                input.use { source -> target.outputStream().use { output -> source.copyTo(output) } }
+                Typeface.createFromFile(target)
+                onSettingsChange(settings.copy(fontFamily = "custom:${target.absolutePath}"))
+            }.onFailure { error ->
+                android.widget.Toast.makeText(context, error.message ?: "فونت قابل بارگذاری نیست.", android.widget.Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    DisposableEffect(book.id, settings.keepScreenOn) {
+        val window = view.context.findActivity()?.window
+        if (settings.keepScreenOn) window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        onDispose { if (settings.keepScreenOn) window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+    }
+    val readerWindow = view.context.findActivity()?.window
+    val originalBrightness = remember(book.id) {
+        readerWindow?.attributes?.screenBrightness ?: WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+    }
+    LaunchedEffect(book.id, settings.brightness) {
+        readerWindow?.let {
+            val params = it.attributes
+            params.screenBrightness = settings.brightness.coerceIn(0.1f, 1f)
+            it.attributes = params
+        }
+    }
+    LaunchedEffect(book.id, settings.palette) {
+        readerWindow?.let { window ->
+            val controller = WindowCompat.getInsetsController(window, window.decorView)
+            val lightSystemBars = settings.palette != ReaderPalette.NIGHT
+            controller.isAppearanceLightStatusBars = lightSystemBars
+            controller.isAppearanceLightNavigationBars = lightSystemBars
+        }
+    }
+    DisposableEffect(book.id) {
+        onDispose {
+            readerWindow?.let {
+                val params = it.attributes
+                params.screenBrightness = originalBrightness
+                it.attributes = params
+                val controller = WindowCompat.getInsetsController(it, it.decorView)
+                controller.isAppearanceLightStatusBars = true
+                controller.isAppearanceLightNavigationBars = true
+            }
+        }
+    }
+
+    Scaffold(
+        containerColor = colors.background,
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+        topBar = {
+            TopAppBar(
+                title = {
+                    Column {
+                        Text(book.title, fontSize = 15.sp, maxLines = 1, color = colors.foreground)
+                        Text(book.format.uppercase(), fontSize = 9.sp, color = colors.secondary, letterSpacing = 1.sp)
+                    }
+                },
+                navigationIcon = {
+                    IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "بازگشت", tint = colors.foreground) }
+                },
+                actions = {
+                    Box {
+                        IconButton(onClick = { showContents = true }, enabled = content?.chapters?.isNotEmpty() == true) {
+                            Icon(Icons.Filled.MenuBook, contentDescription = "فهرست فصل‌ها", tint = colors.foreground)
+                        }
+                    }
+                    IconButton(onClick = { showSearch = true }, enabled = content?.text?.isNotEmpty() == true) {
+                        Icon(Icons.Default.Search, contentDescription = "جست‌وجو", tint = colors.foreground)
+                    }
+                    IconButton(onClick = { onBookmark(currentProgress) }) {
+                        Icon(if (book.bookmarked) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
+                            contentDescription = "نشانک", tint = BrandAccent)
+                    }
+                    IconButton(onClick = { showSettings = true }) {
+                        Icon(Icons.Default.Settings, contentDescription = "تنظیمات مطالعه", tint = colors.foreground)
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = colors.background),
+            )
+        },
+        bottomBar = {
+            Surface(color = colors.background, tonalElevation = 0.dp) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
+                    Slider(
+                        value = currentProgress.coerceIn(0f, 1f),
+                        onValueChange = { currentProgress = it },
+                        onValueChangeFinished = {
+                            onProgress(currentProgress)
+                            seekProgress = currentProgress
+                            seekVersion++
+                        },
+                        modifier = Modifier.fillMaxWidth().height(22.dp),
+                        colors = SliderDefaults.colors(thumbColor = BrandAccent, activeTrackColor = BrandAccent),
+                    )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("${(currentProgress * 100).roundToInt()}٪", fontSize = 10.sp, color = colors.secondary)
+                        Text(if (book.format == "pdf" || settings.mode == ReaderMode.PAGE) "ورق‌زدن" else "اسکرول", fontSize = 10.sp, color = colors.secondary)
+                    }
+                }
+            }
+        },
+    ) { padding ->
+        Box(Modifier.fillMaxSize().padding(padding).background(colors.background)) {
+            when {
+                loading -> CircularProgressIndicator(Modifier.align(Alignment.Center), color = BrandAccent)
+                content == null -> Text("فایل آمادهٔ نمایش نیست.", Modifier.align(Alignment.Center), color = colors.foreground)
+                content.format == "pdf" -> PdfReader(
+                    uri = Uri.parse(book.uri),
+                    initialProgress = book.progress,
+                    seekProgress = seekProgress,
+                    seekVersion = seekVersion,
+                    colors = colors,
+                    settings = settings,
+                    onProgress = { currentProgress = it; onProgress(it) },
+                )
+                else -> TextReader(
+                    content = content,
+                    settings = settings,
+                    colors = colors,
+                    initialProgress = book.progress,
+                    jumpOffset = jumpOffset,
+                    seekProgress = seekProgress,
+                    seekVersion = seekVersion,
+                    onProgress = { currentProgress = it; onProgress(it) },
+                )
+            }
+        }
+    }
+
+    if (showSettings) {
+        ReaderSettingsSheet(
+            settings = settings,
+            onChange = onSettingsChange,
+            onPickFont = { fontPicker.launch(arrayOf("font/ttf", "font/otf", "application/x-font-ttf", "application/x-font-opentype", "*/*")) },
+            isPdf = book.format == "pdf",
+            onDismiss = { showSettings = false },
+        )
+    }
+    if (showSearch && content != null) {
+        AlertDialog(
+            onDismissRequest = { showSearch = false },
+            title = { Text("جست‌وجو در کتاب") },
+            text = {
+                OutlinedTextField(value = searchText, onValueChange = { searchText = it },
+                    singleLine = true, placeholder = { Text("عبارت موردنظر") })
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val found = content.text.indexOf(searchText, ignoreCase = true)
+                    if (searchText.isNotBlank() && found >= 0) {
+                        jumpOffset = found
+                        showSearch = false
+                    } else {
+                        showSearch = false
+                    }
+                }) { Text("پیدا کن") }
+            },
+            dismissButton = { TextButton(onClick = { showSearch = false }) { Text("بستن") } },
+        )
+    }
+    if (showContents && content != null) {
+        AlertDialog(
+            onDismissRequest = { showContents = false },
+            title = { Text("فهرست فصل‌ها") },
+            text = {
+                LazyColumn(Modifier.height(340.dp)) {
+                    items(content.chapters) { chapter ->
+                        Text(chapter.title, Modifier.fillMaxWidth().clickable {
+                            jumpOffset = chapter.startOffset
+                            showContents = false
+                        }.padding(vertical = 12.dp), color = colors.foreground)
+                        Divider(color = colors.divider)
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showContents = false }) { Text("بستن") } },
+        )
+    }
+}
+
+@Composable
+private fun TextReader(
+    content: LoadedBook,
+    settings: ReaderSettings,
+    colors: ReaderColors,
+    initialProgress: Float,
+    jumpOffset: Int,
+    seekProgress: Float,
+    seekVersion: Int,
+    onProgress: (Float) -> Unit,
+) {
+    val configuration = LocalConfiguration.current
+    val pages = remember(content.text, settings.fontSize, settings.pageMargin, configuration.screenWidthDp, configuration.screenHeightDp) {
+        paginateText(content.text, settings.fontSize, settings.pageMargin, configuration.screenWidthDp, configuration.screenHeightDp)
+    }
+    val startPage = remember(pages.size) { (initialProgress.coerceIn(0f, 1f) * (pages.size - 1).coerceAtLeast(0)).roundToInt() }
+    val pagerState = rememberPagerState(initialPage = startPage) { pages.size.coerceAtLeast(1) }
+    val scrollState = rememberLazyListState()
+
+    LaunchedEffect(pagerState.currentPage, pages.size, settings.mode) {
+        if (settings.mode == ReaderMode.PAGE && pages.isNotEmpty()) {
+            onProgress(pagerState.currentPage.toFloat() / (pages.size - 1).coerceAtLeast(1))
+        }
+    }
+    LaunchedEffect(settings.mode, pages.size, content.text.length) {
+        if (settings.mode == ReaderMode.SCROLL && initialProgress > 0f) {
+            withFrameNanos { }
+            val info = scrollState.layoutInfo
+            val item = info.visibleItemsInfo.firstOrNull()
+            val maxScroll = item?.let { (it.size - (info.viewportEndOffset - info.viewportStartOffset)).coerceAtLeast(0) } ?: 0
+            scrollState.scrollToItem(0, (initialProgress.coerceIn(0f, 1f) * maxScroll).roundToInt())
+        }
+    }
+    LaunchedEffect(jumpOffset, pages.size, settings.mode) {
+        if (jumpOffset >= 0 && pages.isNotEmpty()) {
+            val target = pages.indexOfFirst { jumpOffset in it.start until it.end }.let { if (it < 0) 0 else it }
+            if (settings.mode == ReaderMode.PAGE) {
+                pagerState.scrollToPage(target)
+            } else {
+                withFrameNanos { }
+                val info = scrollState.layoutInfo
+                val item = info.visibleItemsInfo.firstOrNull()
+                val maxScroll = item?.let { (it.size - (info.viewportEndOffset - info.viewportStartOffset)).coerceAtLeast(0) } ?: 0
+                scrollState.scrollToItem(0, (jumpOffset.toFloat() / content.text.length.coerceAtLeast(1) * maxScroll).roundToInt())
+            }
+        }
+    }
+    LaunchedEffect(seekVersion, settings.mode, pages.size) {
+        if (seekVersion > 0) {
+            if (settings.mode == ReaderMode.PAGE) {
+                pagerState.scrollToPage((seekProgress.coerceIn(0f, 1f) * (pages.size - 1).coerceAtLeast(0)).roundToInt())
+            } else {
+                withFrameNanos { }
+                val info = scrollState.layoutInfo
+                val item = info.visibleItemsInfo.firstOrNull()
+                val maxScroll = item?.let { (it.size - (info.viewportEndOffset - info.viewportStartOffset)).coerceAtLeast(0) } ?: 0
+                scrollState.scrollToItem(0, (seekProgress.coerceIn(0f, 1f) * maxScroll).roundToInt())
+            }
+        }
+    }
+    LaunchedEffect(settings.mode, scrollState, content.text.length) {
+        if (settings.mode == ReaderMode.SCROLL) {
+            var lastPercent = -1
+            snapshotFlow { scrollState.firstVisibleItemScrollOffset }.collect {
+                val info = scrollState.layoutInfo
+                val item = info.visibleItemsInfo.firstOrNull()
+                if (item != null) {
+                    val maxScroll = (item.size - (info.viewportEndOffset - info.viewportStartOffset)).coerceAtLeast(1)
+                    val percent = (scrollState.firstVisibleItemScrollOffset.toFloat() / maxScroll).coerceIn(0f, 1f).times(100).roundToInt()
+                    if (percent != lastPercent) {
+                        lastPercent = percent
+                        onProgress(percent / 100f)
+                    }
+                }
+            }
+        }
+    }
+
+    val fontFamily = remember(settings.fontFamily) {
+        when {
+            settings.fontFamily == "sans" -> FontFamily.SansSerif
+            settings.fontFamily == "mono" -> FontFamily.Monospace
+            settings.fontFamily.startsWith("custom:") -> runCatching {
+                FontFamily(Typeface.createFromFile(settings.fontFamily.removePrefix("custom:")))
+            }.getOrDefault(FontFamily.Serif)
+            else -> FontFamily.Serif
+        }
+    }
+    val textStyle = androidx.compose.ui.text.TextStyle(
+        fontFamily = fontFamily,
+        fontSize = settings.fontSize.sp,
+        lineHeight = (settings.fontSize * settings.lineSpacing).sp,
+        color = colors.foreground,
+        textAlign = TextAlign.Justify,
+        textDirection = TextDirection.ContentOrRtl,
+        platformStyle = PlatformTextStyle(includeFontPadding = false),
+    )
+
+    if (settings.mode == ReaderMode.PAGE) {
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+            HorizontalPager(
+                state = pagerState,
+                modifier = Modifier.fillMaxSize(),
+                pageSpacing = 0.dp,
+                contentPadding = PaddingValues(horizontal = 2.dp),
+            ) { page ->
+                Column(
+                    Modifier.fillMaxSize().padding(horizontal = settings.pageMargin.dp, vertical = 34.dp),
+                    verticalArrangement = Arrangement.Top,
+                ) {
+                    Text(pages.getOrNull(page)?.text.orEmpty(), style = textStyle, modifier = Modifier.fillMaxWidth())
+                }
+            }
+        }
+    } else {
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+            LazyColumn(state = scrollState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(
+                start = settings.pageMargin.dp, end = settings.pageMargin.dp, top = 30.dp, bottom = 36.dp,
+            )) {
+                item {
+                    Text(content.text, style = textStyle, modifier = Modifier.fillMaxWidth())
+                }
+            }
+        }
+    }
+}
+
+private data class TextPage(val start: Int, val end: Int, val text: String)
+
+private fun paginateText(text: String, fontSize: Float, margin: Float, widthDp: Int, heightDp: Int): List<TextPage> {
+    if (text.isBlank()) return listOf(TextPage(0, 0, ""))
+    val availableWidth = (widthDp - margin * 2f - 18f).coerceAtLeast(180f)
+    val availableHeight = (heightDp - 190f).coerceAtLeast(320f)
+    val charactersPerLine = (availableWidth / (fontSize * 0.53f)).toInt().coerceAtLeast(18)
+    val linesPerPage = (availableHeight / (fontSize * 1.78f)).toInt().coerceAtLeast(8)
+    val target = (charactersPerLine * linesPerPage * 0.82f).toInt().coerceIn(450, 2600)
+    val result = mutableListOf<TextPage>()
+    var start = 0
+    while (start < text.length) {
+        var end = (start + target).coerceAtMost(text.length)
+        if (end < text.length) {
+            val breakAt = text.lastIndexOfAny(charArrayOf(' ', '\n', '\t'), end)
+            if (breakAt > start + target / 2) end = breakAt + 1
+        }
+        result += TextPage(start, end, text.substring(start, end).trim())
+        start = end
+        while (start < text.length && text[start].isWhitespace()) start++
+    }
+    return result.ifEmpty { listOf(TextPage(0, text.length, text)) }
+}
+
+private class PdfSession(private val descriptor: ParcelFileDescriptor, private val renderer: PdfRenderer) : Closeable {
+    val pageCount: Int get() = renderer.pageCount
+
+    fun render(pageIndex: Int, desiredWidth: Int): Bitmap {
+        val page = renderer.openPage(pageIndex.coerceIn(0, renderer.pageCount - 1))
+        try {
+            val width = desiredWidth.coerceIn(480, 1800)
+            val height = (width.toFloat() * page.height / page.width).roundToInt().coerceAtLeast(1)
+            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+            return bitmap
+        } finally {
+            page.close()
+        }
+    }
+
+    override fun close() {
+        runCatching { renderer.close() }
+        runCatching { descriptor.close() }
+    }
+}
+
+@Composable
+private fun PdfReader(
+    uri: Uri,
+    initialProgress: Float,
+    seekProgress: Float,
+    seekVersion: Int,
+    colors: ReaderColors,
+    settings: ReaderSettings,
+    onProgress: (Float) -> Unit,
+) {
+    val context = LocalContext.current
+    val configuration = LocalConfiguration.current
+    val sessionState = remember(uri) { mutableStateOf<PdfSession?>(null) }
+    var pageCount by remember(uri) { mutableIntStateOf(0) }
+    var pageIndex by remember(uri) { mutableIntStateOf(0) }
+    var bitmap by remember(uri) { mutableStateOf<Bitmap?>(null) }
+    var pdfError by remember(uri) { mutableStateOf<String?>(null) }
+    var dragAmount by remember { mutableFloatStateOf(0f) }
+    var zoom by remember(uri, pageIndex) { mutableFloatStateOf(1f) }
+    var panX by remember(uri, pageIndex) { mutableFloatStateOf(0f) }
+    var panY by remember(uri, pageIndex) { mutableFloatStateOf(0f) }
+    val transformState = rememberTransformableState { zoomChange, panChange, _ ->
+        val nextZoom = (zoom * zoomChange).coerceIn(1f, 4f)
+        zoom = nextZoom
+        if (nextZoom > 1f) {
+            panX = (panX + panChange.x).coerceIn(-650f, 650f)
+            panY = (panY + panChange.y).coerceIn(-900f, 900f)
+        } else {
+            panX = 0f
+            panY = 0f
+        }
+    }
+    val density = LocalDensity.current
+    val desiredWidth = with(density) { (configuration.screenWidthDp.dp.toPx() * 1.7f).roundToInt() }
+    val pdfColorFilter = remember(settings.palette, settings.warmth, colors.background) {
+        if (settings.palette == ReaderPalette.NIGHT) {
+            ColorFilter.colorMatrix(
+                ColorMatrix(floatArrayOf(
+                    -1f, 0f, 0f, 0f, 1f,
+                    0f, -1f, 0f, 0f, 1f,
+                    0f, 0f, -1f, 0f, 1f,
+                    0f, 0f, 0f, 1f, 0f,
+                )),
+            )
+        } else {
+            ColorFilter.tint(colors.background, BlendMode.Multiply)
+        }
+    }
+
+    LaunchedEffect(uri) {
+        val result = runCatching {
+            withContext(Dispatchers.IO) {
+                val descriptor = context.contentResolver.openFileDescriptor(uri, "r")
+                    ?: throw IllegalArgumentException("PDF باز نشد.")
+                try {
+                    PdfSession(descriptor, PdfRenderer(descriptor))
+                } catch (error: Exception) {
+                    descriptor.close()
+                    throw error
+                }
+            }
+        }
+        result.onSuccess { session ->
+            sessionState.value = session
+            pageCount = session.pageCount
+            if (pageCount == 0) pdfError = "این فایل صفحهٔ قابل‌نمایشی ندارد."
+            pageIndex = (initialProgress.coerceIn(0f, 1f) * (pageCount - 1).coerceAtLeast(0)).roundToInt()
+        }.onFailure { error -> pdfError = error.message ?: "بازکردن PDF ممکن نشد." }
+    }
+    LaunchedEffect(seekVersion, pageCount) {
+        if (seekVersion > 0 && pageCount > 0) {
+            pageIndex = (seekProgress.coerceIn(0f, 1f) * (pageCount - 1)).roundToInt()
+        }
+    }
+    val latestSession by rememberUpdatedState(sessionState.value)
+    DisposableEffect(uri) {
+        onDispose { latestSession?.close() }
+    }
+    LaunchedEffect(sessionState.value, pageIndex, desiredWidth) {
+        val session = sessionState.value ?: return@LaunchedEffect
+        val result = runCatching { withContext(Dispatchers.IO) { session.render(pageIndex, desiredWidth) } }
+        result.onSuccess { rendered ->
+            bitmap = rendered
+            pdfError = null
+            onProgress(pageIndex.toFloat() / (pageCount - 1).coerceAtLeast(1))
+        }.onFailure { error -> pdfError = error.message ?: "رندر صفحهٔ PDF ناموفق بود." }
+    }
+
+    Box(Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 8.dp)
+        .transformable(state = transformState)
+        .pointerInput(pageIndex, pageCount, zoom) {
+            detectHorizontalDragGestures(
+                onHorizontalDrag = { _, amount -> dragAmount += amount },
+                onDragEnd = {
+                    if (zoom <= 1.01f) {
+                        if (dragAmount < -55f) pageIndex = (pageIndex + 1).coerceAtMost(pageCount - 1)
+                        if (dragAmount > 55f) pageIndex = (pageIndex - 1).coerceAtLeast(0)
+                    }
+                    dragAmount = 0f
+                },
+                onDragCancel = { dragAmount = 0f },
+            )
+        }, contentAlignment = Alignment.Center) {
+        val image = bitmap
+        if (pdfError != null) {
+            Text(pdfError.orEmpty(), color = colors.foreground, modifier = Modifier.align(Alignment.Center).padding(24.dp))
+        } else if (image == null) {
+            CircularProgressIndicator(color = BrandAccent)
+        } else {
+            Image(bitmap = image.asImageBitmap(), contentDescription = "صفحه ${pageIndex + 1} از فایل PDF",
+                modifier = Modifier.fillMaxSize().graphicsLayer(scaleX = zoom, scaleY = zoom, translationX = panX, translationY = panY),
+                colorFilter = pdfColorFilter,
+                contentScale = androidx.compose.ui.layout.ContentScale.Fit)
+        }
+        Text("${pageIndex + 1} / ${pageCount.coerceAtLeast(1)}", modifier = Modifier.align(Alignment.BottomCenter)
+            .clip(RoundedCornerShape(20.dp)).background(colors.background.copy(alpha = 0.88f)).padding(horizontal = 12.dp, vertical = 6.dp),
+            color = colors.secondary, fontSize = 11.sp)
+        Row(Modifier.align(Alignment.CenterEnd), verticalAlignment = Alignment.CenterVertically) {
+            TextButtonLike(text = "‹", onClick = { pageIndex = (pageIndex + 1).coerceAtMost(pageCount - 1) })
+        }
+        Row(Modifier.align(Alignment.CenterStart), verticalAlignment = Alignment.CenterVertically) {
+            TextButtonLike(text = "›", onClick = { pageIndex = (pageIndex - 1).coerceAtLeast(0) })
+        }
+    }
+}
+
+@Composable
+private fun TextButtonLike(text: String, onClick: () -> Unit) {
+    Box(Modifier.size(38.dp).clip(CircleShape).background(Color(0xFFE8E1D8).copy(alpha = 0.8f)).clickable(onClick = onClick),
+        contentAlignment = Alignment.Center) {
+        Text(text, fontSize = 25.sp, color = BrandInk)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ReaderSettingsSheet(
+    settings: ReaderSettings,
+    onChange: (ReaderSettings) -> Unit,
+    onPickFont: () -> Unit,
+    isPdf: Boolean,
+    onDismiss: () -> Unit,
+) {
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 22.dp).padding(bottom = 30.dp)) {
+            Text("تنظیمات مطالعه", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = BrandInk)
+            Spacer(Modifier.height(18.dp))
+            SettingLabel("حالت نمایش")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(selected = settings.mode == ReaderMode.PAGE, onClick = { onChange(settings.copy(mode = ReaderMode.PAGE)) }, label = { Text("ورق‌زدن") })
+                FilterChip(selected = settings.mode == ReaderMode.SCROLL, enabled = !isPdf, onClick = { onChange(settings.copy(mode = ReaderMode.SCROLL)) }, label = { Text("اسکرول") })
+            }
+            if (isPdf) {
+                Text("PDF به‌صورت صفحه‌محور نمایش داده می‌شود و امکان بزرگ‌نمایی دو‌انگشتی دارد.", fontSize = 11.sp, color = Color(0xFF777168))
+            }
+            Spacer(Modifier.height(12.dp))
+            SettingLabel("اندازهٔ نوشته · ${settings.fontSize.roundToInt()}")
+            Slider(value = settings.fontSize, onValueChange = { onChange(settings.copy(fontSize = it)) }, valueRange = 14f..36f, steps = 21)
+            SettingLabel("فونت")
+            Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                FilterChip(selected = settings.fontFamily == "serif", onClick = { onChange(settings.copy(fontFamily = "serif")) }, label = { Text("سریف") })
+                FilterChip(selected = settings.fontFamily == "sans", onClick = { onChange(settings.copy(fontFamily = "sans")) }, label = { Text("سنس") })
+                FilterChip(selected = settings.fontFamily == "mono", onClick = { onChange(settings.copy(fontFamily = "mono")) }, label = { Text("یکنواخت") })
+            }
+            Spacer(Modifier.height(4.dp))
+            OutlinedButton(onClick = onPickFont, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) {
+                Text(if (settings.fontFamily.startsWith("custom:")) "تغییر فونت دلخواه" else "انتخاب فونت فارسی (TTF / OTF)")
+            }
+            Spacer(Modifier.height(10.dp))
+            SettingLabel("فاصلهٔ خطوط · ${String.format("%.1f", settings.lineSpacing)}")
+            Slider(value = settings.lineSpacing, onValueChange = { onChange(settings.copy(lineSpacing = it)) }, valueRange = 1.25f..2.2f)
+            SettingLabel("حاشیهٔ صفحه · ${settings.pageMargin.roundToInt()}")
+            Slider(value = settings.pageMargin, onValueChange = { onChange(settings.copy(pageMargin = it)) }, valueRange = 8f..42f)
+            Spacer(Modifier.height(8.dp))
+            SettingLabel("رنگ صفحه")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PaletteChip("سفید", ReaderPalette.WHITE, settings.palette) { onChange(settings.copy(palette = it)) }
+                PaletteChip("کاغذی", ReaderPalette.PAPER, settings.palette) { onChange(settings.copy(palette = it)) }
+                PaletteChip("کرم", ReaderPalette.SEPIA, settings.palette) { onChange(settings.copy(palette = it)) }
+                PaletteChip("شب", ReaderPalette.NIGHT, settings.palette) { onChange(settings.copy(palette = it)) }
+            }
+            SettingLabel("گرمی / زردی صفحه · ${(settings.warmth * 100).roundToInt()}٪")
+            Slider(value = settings.warmth, onValueChange = { onChange(settings.copy(warmth = it)) }, valueRange = 0f..1f)
+            SettingLabel("روشنایی صفحه · ${(settings.brightness * 100).roundToInt()}٪")
+            Slider(value = settings.brightness, onValueChange = { onChange(settings.copy(brightness = it)) }, valueRange = 0.1f..1f)
+            Spacer(Modifier.height(10.dp))
+            Text("فونت‌های داخلی دستگاه و فایل‌های فونت دلخواه با پسوند TTF و OTF پشتیبانی می‌شوند.",
+                color = Color(0xFF777168), fontSize = 12.sp, lineHeight = 18.sp)
+            Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("روشن ماندن صفحه هنگام مطالعه", fontSize = 13.sp, color = BrandInk)
+                Switch(checked = settings.keepScreenOn, onCheckedChange = { onChange(settings.copy(keepScreenOn = it)) })
+            }
+            Spacer(Modifier.height(14.dp))
+            Button(onClick = onDismiss, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) { Text("تمام") }
+        }
+    }
+}
+
+@Composable
+private fun SettingLabel(text: String) {
+    Text(text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = BrandInk)
+    Spacer(Modifier.height(3.dp))
+}
+
+@Composable
+private fun PaletteChip(label: String, palette: ReaderPalette, selected: ReaderPalette, onClick: (ReaderPalette) -> Unit) {
+    FilterChip(selected = palette == selected, onClick = { onClick(palette) }, label = { Text(label, fontSize = 11.sp) })
+}
+
+private fun loadSettings(context: Context): ReaderSettings {
+    val prefs = context.getSharedPreferences("goodreader_settings", Context.MODE_PRIVATE)
+    return ReaderSettings(
+        fontSize = prefs.getFloat("fontSize", 21f),
+        fontFamily = prefs.getString("fontFamily", "serif") ?: "serif",
+        lineSpacing = prefs.getFloat("lineSpacing", 1.75f),
+        pageMargin = prefs.getFloat("pageMargin", 22f),
+        palette = runCatching { ReaderPalette.valueOf(prefs.getString("palette", "PAPER") ?: "PAPER") }.getOrDefault(ReaderPalette.PAPER),
+        warmth = prefs.getFloat("warmth", 0.22f),
+        brightness = prefs.getFloat("brightness", 0.9f),
+        mode = runCatching { ReaderMode.valueOf(prefs.getString("mode", "PAGE") ?: "PAGE") }.getOrDefault(ReaderMode.PAGE),
+        keepScreenOn = prefs.getBoolean("keepScreenOn", true),
+    )
+}
+
+private fun saveSettings(context: Context, settings: ReaderSettings) {
+    context.getSharedPreferences("goodreader_settings", Context.MODE_PRIVATE).edit()
+        .putFloat("fontSize", settings.fontSize)
+        .putString("fontFamily", settings.fontFamily)
+        .putFloat("lineSpacing", settings.lineSpacing)
+        .putFloat("pageMargin", settings.pageMargin)
+        .putString("palette", settings.palette.name)
+        .putFloat("warmth", settings.warmth)
+        .putFloat("brightness", settings.brightness)
+        .putString("mode", settings.mode.name)
+        .putBoolean("keepScreenOn", settings.keepScreenOn)
+        .apply()
+}
+
+private fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
