@@ -31,8 +31,8 @@ fun formatReadingTime(totalSeconds: Long): String {
     val hours = totalMinutes / 60L
     val minutes = totalMinutes % 60L
     return when {
-        hours > 0L && minutes > 0L -> "\${hours}h \${minutes}m"
-        hours > 0L -> "\${hours}h"
-        else -> "\${totalMinutes}m"
+        hours > 0L && minutes > 0L -> hours.toString() + "h " + minutes + "m"
+        hours > 0L -> hours.toString() + "h"
+        else -> totalMinutes.toString() + "m"
     }
 }
