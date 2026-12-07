@@ -47,6 +47,10 @@ object DocumentImporter {
         }
     }
 
+    private data class RawBookLink(val start: Int, val end: Int, val href: String, val footnote: Boolean)
+    private data class ParsedChapter(val title: String, val path: String, val text: String,
+        val anchors: Map<String, Int>, val links: List<RawBookLink>)
+
     private fun parseEpub(bytes: ByteArray, fallbackTitle: String): LoadedBook {
         val entries = unzip(bytes)
         val container = entries["META-INF/container.xml"]?.let(::decodeText).orEmpty()
@@ -54,7 +58,7 @@ object DocumentImporter {
             .find(container)?.groupValues?.getOrNull(1)
         val opf = opfPath?.let { entries[it] }?.let(::decodeText)
             ?: entries.entries.firstOrNull { it.key.endsWith(".opf", true) }?.value?.let(::decodeText)
-            ?: throw IllegalArgumentException("ساختار EPUB معتبر نیست؛ فایل package پیدا نشد.")
+            ?: throw IllegalArgumentException("Invalid EPUB: package document not found.")
 
         val title = Regex("<dc:title[^>]*>(.*?)</dc:title>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
             .find(opf)?.groupValues?.getOrNull(1)?.let(::stripTagsAndDecode)?.takeIf { it.isNotBlank() }
@@ -67,37 +71,116 @@ object DocumentImporter {
                 val tag = match.groupValues[1]
                 val id = attr(tag, "id") ?: return@mapNotNull null
                 val href = attr(tag, "href") ?: return@mapNotNull null
-                val type = attr(tag, "media-type").orEmpty()
-                id to ManifestItem(href, type)
+                id to ManifestItem(href, attr(tag, "media-type").orEmpty())
             }.toMap()
         val spineIds = Regex("<itemref\\b([^>]*?)/?>", RegexOption.IGNORE_CASE)
             .findAll(opf).mapNotNull { attr(it.groupValues[1], "idref") }.toList()
-
-        val chapters = mutableListOf<BookChapter>()
-        val body = StringBuilder()
-        val ordered = spineIds.mapNotNull { id -> manifest[id] }
+        val ordered = spineIds.mapNotNull { manifest[it] }
         val fallbackFiles = if (ordered.isEmpty()) entries.keys.filter { it.endsWith(".xhtml", true) || it.endsWith(".html", true) }
-            .sorted().map { ManifestItem(it, "application/xhtml+xml") } else ordered
+            .sorted().map { ManifestItem(it.removePrefix("$opfDirectory/"), "application/xhtml+xml") } else ordered
 
+        val parsed = mutableListOf<ParsedChapter>()
         fallbackFiles.forEachIndexed { index, item ->
             val relativePath = if (item.href.startsWith("/")) item.href.removePrefix("/")
                 else listOf(opfDirectory, item.href).filter { it.isNotBlank() }.joinToString("/")
-            val normalizedPath = normalizeZipPath(relativePath)
-            val chapterBytes = entries[normalizedPath] ?: entries[item.href] ?: return@forEachIndexed
-            val chapterHtml = decodeText(chapterBytes)
-            val chapterText = htmlToText(chapterHtml).trim()
-            if (chapterText.isNotBlank()) {
-                val heading = Regex("<(?:h1|h2|title)[^>]*>(.*?)</(?:h1|h2|title)>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
-                    .find(chapterHtml)?.groupValues?.getOrNull(1)?.let(::stripTagsAndDecode)?.takeIf { it.isNotBlank() }
-                    ?: "فصل ${index + 1}"
-                if (body.isNotEmpty()) body.append("\n\n")
-                chapters += BookChapter(heading, body.length)
-                body.append(chapterText)
+            val path = normalizeZipPath(relativePath.substringBefore('#'))
+            val chapterBytes = entries[path] ?: entries[item.href] ?: return@forEachIndexed
+            val html = decodeText(chapterBytes)
+            val chapter = parseXhtml(html)
+            if (chapter.text.isNotBlank()) {
+                val heading = Regex("<(?:h1|h2|title)[^>]*>(.*?)</(?:h1|h2|title)>",
+                    setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+                    .find(html)?.groupValues?.getOrNull(1)?.let(::stripTagsAndDecode)?.takeIf { it.isNotBlank() }
+                    ?: "Chapter ${index + 1}"
+                parsed += chapter.copy(title = heading, path = path)
             }
         }
+        if (parsed.isEmpty()) throw IllegalArgumentException("No readable text was found in this EPUB.")
 
-        if (body.isEmpty()) throw IllegalArgumentException("متن قابل‌خواندن در این EPUB پیدا نشد.")
-        return LoadedBook(title, "epub", body.toString(), chapters)
+        val fullText = StringBuilder()
+        val chapters = mutableListOf<BookChapter>()
+        val anchorOffsets = mutableMapOf<String, Int>()
+        val pendingLinks = mutableListOf<Pair<String, RawBookLink>>()
+        parsed.forEach { chapter ->
+            if (fullText.isNotEmpty()) fullText.append("\\n\\n")
+            val base = fullText.length
+            chapters += BookChapter(chapter.title, base)
+            chapter.anchors.forEach { (id, offset) -> anchorOffsets["${chapter.path}#${id}"] = base + offset }
+            chapter.links.forEach { pendingLinks += chapter.path to it.copy(start = base + it.start, end = base + it.end) }
+            fullText.append(chapter.text)
+        }
+        val links = pendingLinks.mapNotNull { (sourcePath, link) ->
+            val raw = link.href.substringBefore('?')
+            if (raw.startsWith("http:", true) || raw.startsWith("https:", true) || raw.startsWith("mailto:", true)) return@mapNotNull null
+            val fragment = raw.substringAfter('#', "").takeIf { '#' in raw } ?: return@mapNotNull null
+            val targetPath = if (raw.startsWith("#")) sourcePath
+                else normalizeZipPath(listOf(sourcePath.substringBeforeLast('/', ""), raw.substringBefore('#'))
+                    .filter { it.isNotBlank() }.joinToString("/"))
+            val target = anchorOffsets["$targetPath#$fragment"] ?: anchorOffsets["$sourcePath#$fragment"]
+                ?: return@mapNotNull null
+            BookLink(link.start, link.end, target, link.footnote)
+        }.filter { it.end > it.start }
+        return LoadedBook(title, "epub", fullText.toString(), chapters, links)
+    }
+
+    private fun parseXhtml(html: String): ParsedChapter {
+        val text = StringBuilder()
+        val anchors = linkedMapOf<String, Int>()
+        val links = mutableListOf<RawBookLink>()
+        data class ActiveLink(val start: Int, val href: String, val footnote: Boolean)
+        var active: ActiveLink? = null
+        Regex("<[^>]+>|[^<]+").findAll(html).forEach { match ->
+            val token = match.value
+            if (token.startsWith("<")) {
+                val closing = token.startsWith("</")
+                val name = Regex("^</?([a-zA-Z0-9:_-]+)").find(token)?.groupValues?.getOrNull(1)?.lowercase().orEmpty()
+                if (!closing) {
+                    val id = attr(token, "id") ?: if (name == "a") attr(token, "name") else null
+                    if (!id.isNullOrBlank()) anchors[id] = text.length
+                    if (name == "a") {
+                        val href = attr(token, "href")
+                        if (!href.isNullOrBlank()) {
+                            val epubType = attr(token, "epub:type").orEmpty()
+                            val role = attr(token, "role").orEmpty()
+                            active = ActiveLink(text.length, href, epubType.contains("noteref", true) || role.contains("doc-noteref", true))
+                        }
+                    }
+                    if (name in setOf("br", "hr")) appendParagraphBreak(text, single = true)
+                } else {
+                    if (name == "a") {
+                        active?.let { links += RawBookLink(it.start, text.length, it.href, it.footnote) }
+                        active = null
+                    }
+                    if (name in setOf("p", "div", "h1", "h2", "h3", "h4", "h5", "h6", "li", "blockquote", "section", "article", "tr")) {
+                        appendParagraphBreak(text)
+                    }
+                }
+            } else {
+                val visible = decodeEntities(token).replace('\\u00A0', ' ')
+                val normalized = visible.replace(Regex("[\\t\\r\\n ]+"), " ")
+                if (normalized.isNotBlank()) {
+                    if (text.isNotEmpty() && text.last() != ' ' && text.last() != '\\n' && normalized.first() != ' ') text.append(' ')
+                    text.append(normalized)
+                }
+            }
+        }
+        active?.let { links += RawBookLink(it.start, text.length, it.href, it.footnote) }
+        val raw = text.toString().trim()
+        val trimStart = text.indexOf(raw).coerceAtLeast(0)
+        val fixedAnchors = anchors.mapValues { (_, offset) -> (offset - trimStart).coerceIn(0, raw.length) }
+        val fixedLinks = links.map { it.copy(start = (it.start - trimStart).coerceIn(0, raw.length),
+            end = (it.end - trimStart).coerceIn(0, raw.length)) }.filter { it.end > it.start }
+        return ParsedChapter("", "", raw, fixedAnchors, fixedLinks)
+    }
+
+    private fun appendParagraphBreak(target: StringBuilder, single: Boolean = false) {
+        val wanted = if (single) 1 else 2
+        while (target.isNotEmpty() && target.last() == ' ') target.setLength(target.length - 1)
+        var existing = 0
+        for (i in target.length - 1 downTo 0) {
+            if (target[i] == '\\n') existing++ else break
+        }
+        repeat((wanted - existing).coerceAtLeast(0)) { target.append('\\n') }
     }
 
     private fun parseDocx(bytes: ByteArray): String {
