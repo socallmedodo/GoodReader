@@ -14,6 +14,12 @@ data class LibraryBook(
     val progress: Float = 0f,
     val bookmarked: Boolean = false,
     val bookmarkLocation: Float = 0f,
+    val highlights: List<HighlightRange> = emptyList(),
+)
+
+data class HighlightRange(
+    val start: Int,
+    val end: Int,
 )
 
 data class BookChapter(
@@ -55,6 +61,11 @@ object ModelJson {
                 put("progress", book.progress.toDouble())
                 put("bookmarked", book.bookmarked)
                 put("bookmarkLocation", book.bookmarkLocation.toDouble())
+                put("highlights", JSONArray().apply {
+                    book.highlights.forEach { range ->
+                        put(JSONObject().apply { put("start", range.start); put("end", range.end) })
+                    }
+                })
             })
         }
     }.toString()
@@ -76,6 +87,16 @@ object ModelJson {
                             progress = item.optDouble("progress", 0.0).toFloat().coerceIn(0f, 1f),
                             bookmarked = item.optBoolean("bookmarked", false),
                             bookmarkLocation = item.optDouble("bookmarkLocation", 0.0).toFloat().coerceIn(0f, 1f),
+                            highlights = item.optJSONArray("highlights")?.let { ranges ->
+                                buildList {
+                                    for (j in 0 until ranges.length()) {
+                                        val range = ranges.optJSONObject(j) ?: continue
+                                        val start = range.optInt("start", -1)
+                                        val end = range.optInt("end", -1)
+                                        if (start >= 0 && end > start) add(HighlightRange(start, end))
+                                    }
+                                }
+                            }.orEmpty(),
                         )
                     )
                 }
