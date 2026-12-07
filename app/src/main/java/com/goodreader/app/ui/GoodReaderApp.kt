@@ -177,6 +177,7 @@ private val BrandInk = Color(0xFF17211D)
 private val BrandAccent = Color(0xFFAA8054)
 private val AppBackground = Color(0xFFF3F0E8)
 private const val DEFAULT_HIGHLIGHT_COLOR = 0xFFFFE08AL
+private const val DEFAULT_AI_WORKER_URL = "https://goodreader-insight.dz-dadmehr.workers.dev"
 private val HighlightColors = listOf(
     0xFFFFE08AL to Color(0xFFFFE08A),
     0xFFB9E6C7L to Color(0xFFB9E6C7),
@@ -587,8 +588,17 @@ private fun ReaderScreen(
     var aiSelection by remember { mutableStateOf("") }
     var aiContext by remember { mutableStateOf("") }
     var aiEndpoint by remember {
-        mutableStateOf(context.getSharedPreferences("goodreader_ai_settings", Context.MODE_PRIVATE)
-            .getString("worker_url", "").orEmpty())
+        mutableStateOf(
+            context.getSharedPreferences("goodreader_ai_settings", Context.MODE_PRIVATE)
+                .getString("worker_url", null)
+                ?.takeIf { it.isNotBlank() }
+                ?: DEFAULT_AI_WORKER_URL
+        )
+    }
+    // Seed preferences with the project's official Worker URL on first use.
+    LaunchedEffect(aiEndpoint) {
+        context.getSharedPreferences("goodreader_ai_settings", Context.MODE_PRIVATE)
+            .edit().putString("worker_url", aiEndpoint).apply()
     }
     var aiEndpointDraft by remember { mutableStateOf(aiEndpoint) }
     var aiSetupError by remember { mutableStateOf<String?>(null) }
@@ -823,7 +833,7 @@ private fun ReaderScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        "Paste the HTTPS address of your GoodReader Cloudflare Worker. You only need to do this once.",
+                        "GoodReader Insight is already connected to the official Cloudflare service. You normally do not need to change this address.",
                         fontSize = 13.sp,
                         lineHeight = 19.sp,
                         color = colors.foreground,
@@ -836,7 +846,7 @@ private fun ReaderScreen(
                         label = { Text("AI service URL") },
                     )
                     Text(
-                        "Your Gemini API key stays on the server. It is never stored in this app.",
+                        "Only the selected text and a short nearby passage are sent. Your full book is never uploaded.",
                         fontSize = 11.sp,
                         lineHeight = 16.sp,
                         color = colors.secondary,
@@ -890,7 +900,7 @@ private fun ReaderScreen(
                         aiLoading -> {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = BrandAccent)
-                                Text("Looking it up and preparing an explanation…", fontSize = 12.sp, color = colors.foreground)
+                                Text("Preparing an explanation…", fontSize = 12.sp, color = colors.foreground)
                             }
                         }
                         aiError != null -> {
