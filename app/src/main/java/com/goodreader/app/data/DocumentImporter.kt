@@ -66,17 +66,30 @@ object DocumentImporter {
             ?: fallbackTitle
         val opfDirectory = opfPath?.substringBeforeLast('/', "").orEmpty()
 
-        data class ManifestItem(val href: String, val mediaType: String)
+        data class ManifestItem(val href: String, val mediaType: String, val properties: String)
         val manifest = Regex("<item\\b([^>]*?)?/?>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
             .findAll(opf).mapNotNull { match ->
                 val tag = match.groupValues[1]
                 val id = attr(tag, "id") ?: return@mapNotNull null
                 val href = attr(tag, "href") ?: return@mapNotNull null
-                id to ManifestItem(href, attr(tag, "media-type").orEmpty())
+                id to ManifestItem(href, attr(tag, "media-type").orEmpty(), attr(tag, "properties").orEmpty())
             }.toMap()
         val spineIds = Regex("<itemref\\b([^>]*?)/?>", RegexOption.IGNORE_CASE)
             .findAll(opf).mapNotNull { attr(it.groupValues[1], "idref") }.toList()
         val ordered = spineIds.mapNotNull { manifest[it] }
+        val navItem = manifest.values.firstOrNull { it.properties.split(Regex("\\s+")).any { token -> token.equals("nav", true) } }
+        val navPath = navItem?.let { resolveEpubHref(opfDirectory, it.href) }
+        val navTitles = navPath?.let { path ->
+            entries[path]?.let(::decodeText)?.let { parseNavTitles(it, path.substringBeforeLast('/', "")) }
+        }.orEmpty()
+        val ncxItem = manifest.values.firstOrNull {
+            it.mediaType.contains("ncx", true) || it.href.endsWith(".ncx", true)
+        }
+        val ncxPath = ncxItem?.let { resolveEpubHref(opfDirectory, it.href) }
+        val ncxTitles = ncxPath?.let { path ->
+            entries[path]?.let(::decodeText)?.let { parseNcxTitles(it, path.substringBeforeLast('/', "")) }
+        }.orEmpty()
+        val tocTitles = navTitles + ncxTitles
         val fallbackFiles = if (ordered.isEmpty()) entries.keys.filter { it.endsWith(".xhtml", true) || it.endsWith(".html", true) }
             .sorted().map { ManifestItem(it.removePrefix("$opfDirectory/"), "application/xhtml+xml") } else ordered
 
@@ -89,10 +102,13 @@ object DocumentImporter {
             val html = decodeText(chapterBytes)
             val chapter = parseXhtml(html)
             if (chapter.text.isNotBlank()) {
-                val heading = Regex("<(?:h1|h2|title)[^>]*>(.*?)</(?:h1|h2|title)>",
-                    setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
-                    .find(html)?.groupValues?.getOrNull(1)?.let(::stripTagsAndDecode)?.takeIf { it.isNotBlank() }
-                    ?: "Chapter ${index + 1}"
+                val heading = cleanChapterTitle(
+                    tocTitles[path]
+                        ?: Regex("<(?:h1|h2|title)[^>]*>(.*?)</(?:h1|h2|title)>",
+                            setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+                            .find(html)?.groupValues?.getOrNull(1).orEmpty(),
+                    index + 1,
+                )
                 parsed += chapter.copy(title = heading, path = path)
             }
         }
@@ -101,11 +117,13 @@ object DocumentImporter {
         val fullText = StringBuilder()
         val chapters = mutableListOf<BookChapter>()
         val anchorOffsets = mutableMapOf<String, Int>()
+        val chapterStartOffsets = mutableMapOf<String, Int>()
         val pendingLinks = mutableListOf<Pair<String, RawBookLink>>()
         parsed.forEach { chapter ->
             if (fullText.isNotEmpty()) fullText.append("\n\n")
             val base = fullText.length
             chapters += BookChapter(chapter.title, base)
+            chapterStartOffsets[chapter.path] = base
             chapter.anchors.forEach { (id, offset) -> anchorOffsets["${chapter.path}#${id}"] = base + offset }
             chapter.links.forEach { pendingLinks += chapter.path to it.copy(start = base + it.start, end = base + it.end) }
             fullText.append(chapter.text)
@@ -113,15 +131,49 @@ object DocumentImporter {
         val links = pendingLinks.mapNotNull { (sourcePath, link) ->
             val raw = link.href.substringBefore('?')
             if (raw.startsWith("http:", true) || raw.startsWith("https:", true) || raw.startsWith("mailto:", true)) return@mapNotNull null
-            val fragment = raw.substringAfter('#', "").takeIf { '#' in raw } ?: return@mapNotNull null
+            val fragment = raw.substringAfter('#', "").takeIf { '#' in raw }
             val targetPath = if (raw.startsWith("#")) sourcePath
-                else normalizeZipPath(listOf(sourcePath.substringBeforeLast('/', ""), raw.substringBefore('#'))
-                    .filter { it.isNotBlank() }.joinToString("/"))
-            val target = anchorOffsets["$targetPath#$fragment"] ?: anchorOffsets["$sourcePath#$fragment"]
-                ?: return@mapNotNull null
-            BookLink(link.start, link.end, target, link.footnote)
+                else resolveEpubHref(sourcePath.substringBeforeLast('/', ""), raw.substringBefore('#'))
+            val target = if (fragment != null) {
+                anchorOffsets["$targetPath#$fragment"] ?: anchorOffsets["$sourcePath#$fragment"]
+            } else chapterStartOffsets[targetPath]
+            target?.let { BookLink(link.start, link.end, it, link.footnote) }
         }.filter { it.end > it.start }
         return LoadedBook(title, "epub", fullText.toString(), chapters, links)
+    }
+
+
+    private fun resolveEpubHref(baseDirectory: String, href: String): String {
+        val path = href.substringBefore('#').substringBefore('?').replace("%20", " ")
+        val combined = if (path.startsWith("/")) path.removePrefix("/")
+            else listOf(baseDirectory, path).filter { it.isNotBlank() }.joinToString("/")
+        return normalizeZipPath(combined)
+    }
+
+    private fun parseNavTitles(html: String, baseDirectory: String): Map<String, String> =
+        Regex("<a\\b([^>]*)>(.*?)</a>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+            .findAll(html).mapNotNull { match ->
+                val href = attr(match.groupValues[1], "href") ?: return@mapNotNull null
+                val label = stripTagsAndDecode(match.groupValues[2]).trim()
+                if (label.isBlank()) return@mapNotNull null
+                resolveEpubHref(baseDirectory, href) to label
+            }.toMap()
+
+    private fun parseNcxTitles(ncx: String, baseDirectory: String): Map<String, String> =
+        Regex("<navPoint\\b[^>]*>.*?<navLabel[^>]*>.*?<text[^>]*>(.*?)</text>.*?<content[^>]*src=[\\\"']([^\\\"']+)[\\\"'][^>]*/?>",
+            setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+            .findAll(ncx).mapNotNull { match ->
+                val label = stripTagsAndDecode(match.groupValues[1]).trim()
+                val href = match.groupValues[2]
+                if (label.isBlank()) return@mapNotNull null
+                resolveEpubHref(baseDirectory, href) to label
+            }.toMap()
+
+    private fun cleanChapterTitle(raw: String, index: Int): String {
+        val cleaned = stripTagsAndDecode(raw)
+            .replace(Regex("(?i)^\\s*(?:ch|chapter)[-_ ]?\\d+\\.xhtml\\s*"), "")
+            .trim(' ', '\\t', '\\r', '\\n', '-', '—', ':', '.')
+        return cleaned.ifBlank { "Chapter $index" }
     }
 
     private fun parseXhtml(html: String): ParsedChapter {
@@ -172,11 +224,15 @@ object DocumentImporter {
             }
         }
         active?.let { links += RawBookLink(it.start, text.length, it.href, it.footnote) }
-        val raw = text.toString().trim()
-        val trimStart = text.indexOf(raw).coerceAtLeast(0)
-        val fixedAnchors = anchors.mapValues { (_, offset) -> (offset - trimStart).coerceIn(0, raw.length) }
-        val fixedLinks = links.map { it.copy(start = (it.start - trimStart).coerceIn(0, raw.length),
-            end = (it.end - trimStart).coerceIn(0, raw.length)) }.filter { it.end > it.start }
+        val trimmed = text.toString().trim()
+        val trimStart = text.indexOf(trimmed).coerceAtLeast(0)
+        val filenamePrefix = Regex("(?i)^(?:ch|chapter)[-_ ]?\\d+\\.xhtml\\s*").find(trimmed)
+        val prefixLength = filenamePrefix?.range?.last?.plus(1) ?: 0
+        val raw = trimmed.drop(prefixLength).trimStart()
+        val removed = prefixLength + (trimmed.drop(prefixLength).length - raw.length)
+        val fixedAnchors = anchors.mapValues { (_, offset) -> (offset - trimStart - removed).coerceIn(0, raw.length) }
+        val fixedLinks = links.map { it.copy(start = (it.start - trimStart - removed).coerceIn(0, raw.length),
+            end = (it.end - trimStart - removed).coerceIn(0, raw.length)) }.filter { it.end > it.start }
         return ParsedChapter("", "", raw, fixedAnchors, fixedLinks)
     }
 
@@ -231,7 +287,7 @@ object DocumentImporter {
                 val name = normalizeZipPath(entry.name)
                 val relevant = name.equals("META-INF/container.xml", true) ||
                     name.equals("word/document.xml", true) || name.equals("content.xml", true) ||
-                    name.endsWith(".opf", true) || name.endsWith(".xhtml", true) || name.endsWith(".html", true)
+                    name.endsWith(".opf", true) || name.endsWith(".ncx", true) || name.endsWith(".xhtml", true) || name.endsWith(".html", true)
                 if (!entry.isDirectory && relevant) {
                     val out = ByteArrayOutputStream()
                     val buffer = ByteArray(8192)
