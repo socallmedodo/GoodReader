@@ -388,7 +388,7 @@ private fun LibraryScreen(
                             Text("YOUR READING SPACE", fontSize = 10.sp, letterSpacing = 1.8.sp, color = Color(0xFFC9B99F), fontWeight = FontWeight.SemiBold)
                             Spacer(Modifier.height(8.dp))
                             Text(
-                                if (books.isEmpty()) "Start with one good book." else "\${books.size} books, one library.",
+                                if (books.isEmpty()) "Start with one good book." else "${books.size} books, one library.",
                                 fontSize = 18.sp, color = Color(0xFFF8F3E9), fontWeight = FontWeight.SemiBold,
                             )
                             Spacer(Modifier.height(4.dp))
@@ -416,7 +416,7 @@ private fun LibraryScreen(
                             Column(Modifier.weight(1f)) {
                                 Text(recentBook.title, fontSize = 15.sp, maxLines = 1, fontWeight = FontWeight.SemiBold, color = BrandInk)
                                 Spacer(Modifier.height(4.dp))
-                                Text("\${(recentBook.progress * 100).roundToInt()}% completed  ·  \${recentBook.format.uppercase()}",
+                                Text("${(recentBook.progress * 100).roundToInt()}% completed  ·  ${recentBook.format.uppercase()}",
                                     fontSize = 11.sp, color = Color(0xFF85847D))
                                 Spacer(Modifier.height(9.dp))
                                 Box(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(Color(0xFFECE9E2))) {
@@ -453,7 +453,7 @@ private fun LibraryScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text("All books", fontSize = 19.sp, fontWeight = FontWeight.Bold, color = BrandInk)
-                    Text("\${filtered.size} TITLES", fontSize = 10.sp, letterSpacing = 1.2.sp, color = Color(0xFF8A887F))
+                    Text("${filtered.size} TITLES", fontSize = 10.sp, letterSpacing = 1.2.sp, color = Color(0xFF8A887F))
                 }
             }
 
@@ -480,7 +480,7 @@ private fun LibraryScreen(
         AlertDialog(
             onDismissRequest = { showDeleteFor = null },
             title = { Text("Remove from library?") },
-            text = { Text("\"\${book.title}\" will be removed from GoodReader. The original file will stay on your device.") },
+            text = { Text("\"${book.title}\" will be removed from GoodReader. The original file will stay on your device.") },
             confirmButton = { TextButton(onClick = { onRemove(book); showDeleteFor = null }) { Text("Remove") } },
             dismissButton = { TextButton(onClick = { showDeleteFor = null }) { Text("Cancel") } },
         )
@@ -498,7 +498,7 @@ private fun BookCoverThumbnail(book: LibraryBook, modifier: Modifier = Modifier)
     if (bitmap != null) {
         Image(
             bitmap = bitmap!!.asImageBitmap(),
-            contentDescription = "\${book.title} cover",
+            contentDescription = "${book.title} cover",
             modifier = modifier,
             contentScale = ContentScale.Crop,
         )
@@ -532,7 +532,7 @@ private fun BookRow(book: LibraryBook, onClick: () -> Unit, onLongClick: () -> U
                         Box(Modifier.fillMaxWidth(book.progress.coerceIn(0f, 1f)).height(4.dp).clip(CircleShape).background(BrandAccent))
                     }
                     Spacer(Modifier.width(8.dp))
-                    Text("\${(book.progress * 100).roundToInt()}%", fontSize = 10.sp, color = Color(0xFF8A837A))
+                    Text("${(book.progress * 100).roundToInt()}%", fontSize = 10.sp, color = Color(0xFF8A837A))
                 }
             }
         }
@@ -999,7 +999,7 @@ private fun QuoteEditorDialog(
                         FilterChip(selected = font == "sans", onClick = { font = "sans" }, label = { Text("Sans") })
                         FilterChip(selected = font == "mono", onClick = { font = "mono" }, label = { Text("Mono") })
                     }
-                    Text("TEXT SIZE · \${fontSize.toInt()}", fontSize = 11.sp, color = BrandInk, fontWeight = FontWeight.SemiBold)
+                    Text("TEXT SIZE · ${fontSize.toInt()}", fontSize = 11.sp, color = BrandInk, fontWeight = FontWeight.SemiBold)
                     Slider(value = fontSize, onValueChange = { fontSize = it }, valueRange = 42f..76f)
 
                     Row(
@@ -1256,7 +1256,7 @@ private fun TextReader(
                     shadowElevation = 3.dp,
                 ) {
                     Text(
-                        "PAGE \${pagerState.currentPage + 1}  /  \${pages.size}",
+                        "PAGE ${pagerState.currentPage + 1}  /  ${pages.size}",
                         Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
                         fontSize = 10.sp, letterSpacing = 1.2.sp,
                         fontWeight = FontWeight.SemiBold, color = colors.secondary,
