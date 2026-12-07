@@ -11,6 +11,9 @@ import android.net.Uri
 import androidx.documentfile.provider.DocumentFile
 import android.os.ParcelFileDescriptor
 import android.text.Layout
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.MetricAffectingSpan
 import android.text.StaticLayout
 import android.text.TextDirectionHeuristics
 import android.text.TextPaint
@@ -798,6 +801,7 @@ private fun TextReader(
                 widthPx = pageWidthPx,
                 heightPx = pageHeightPx,
                 typeface = englishTypeface,
+                persianTypeface = persianTypeface,
                 density = density.density,
                 isRtl = isRtl,
             )
@@ -967,7 +971,11 @@ private fun TextReader(
         val activeSelection = selectedRange
         if (activeSelection != null && selectedQuote.isNotBlank()) {
             Surface(
-                modifier = Modifier.align(Alignment.BottomCenter).padding(horizontal = 10.dp, vertical = 10.dp),
+                modifier = Modifier.align(Alignment.BottomCenter).padding(
+                    horizontal = 10.dp,
+                    bottom = if (settings.mode == ReaderMode.PAGE) 50.dp else 10.dp,
+                    top = 10.dp,
+                ),
                 shape = RoundedCornerShape(24.dp),
                 color = if (settings.palette == ReaderPalette.NIGHT) Color(0xFF25272C) else Color.White,
                 shadowElevation = 9.dp,
@@ -1001,6 +1009,16 @@ private fun TextReader(
     }
 }
 
+private class ReaderTypefaceSpan(private val typeface: Typeface) : MetricAffectingSpan() {
+    override fun updateMeasureState(textPaint: TextPaint) {
+        textPaint.typeface = typeface
+    }
+
+    override fun updateDrawState(textPaint: TextPaint) {
+        textPaint.typeface = typeface
+    }
+}
+
 private data class TextPage(val start: Int, val end: Int, val text: String)
 
 private fun paginateText(
@@ -1010,6 +1028,7 @@ private fun paginateText(
     widthPx: Int,
     heightPx: Int,
     typeface: Typeface,
+    persianTypeface: Typeface,
     density: Float,
     isRtl: Boolean,
 ): List<TextPage> {
@@ -1019,11 +1038,25 @@ private fun paginateText(
         this.typeface = typeface
         isSubpixelText = true
     }
+    val measuredText = SpannableString(text)
+    var arabicRunStart = -1
+    for (index in text.indices) {
+        val script = Character.UnicodeScript.of(text[index].code)
+        if (script == Character.UnicodeScript.ARABIC && arabicRunStart < 0) {
+            arabicRunStart = index
+        } else if (script == Character.UnicodeScript.LATIN && arabicRunStart >= 0) {
+            measuredText.setSpan(ReaderTypefaceSpan(persianTypeface), arabicRunStart, index, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            arabicRunStart = -1
+        }
+    }
+    if (arabicRunStart >= 0) {
+        measuredText.setSpan(ReaderTypefaceSpan(persianTypeface), arabicRunStart, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+    }
     val pages = mutableListOf<TextPage>()
     var start = 0
     while (start < text.length) {
         val windowEnd = (start + 9000).coerceAtMost(text.length)
-        val layout = StaticLayout.Builder.obtain(text, start, windowEnd, paint, widthPx.coerceAtLeast(120))
+        val layout = StaticLayout.Builder.obtain(measuredText, start, windowEnd, paint, widthPx.coerceAtLeast(120))
             .setAlignment(Layout.Alignment.ALIGN_NORMAL)
             .setTextDirection(if (isRtl) TextDirectionHeuristics.FIRSTSTRONG_RTL else TextDirectionHeuristics.FIRSTSTRONG_LTR)
             .setLineSpacing(0f, lineSpacing)
