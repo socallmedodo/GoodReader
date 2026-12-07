@@ -9,6 +9,7 @@ import android.graphics.Typeface
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
 import android.text.Layout
 import android.text.Spannable
 import android.text.SpannableString
@@ -159,10 +160,13 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import com.goodreader.app.data.BookRepository
 import com.goodreader.app.data.AiInsightClient
 import com.goodreader.app.data.AiInsightResponse
 import com.goodreader.app.data.DocumentImporter
+import com.goodreader.app.data.LibraryBackupManager
+import com.goodreader.app.data.HighlightsExporter
 import com.goodreader.app.data.displayName
 import com.goodreader.app.model.LibraryBook
 import com.goodreader.app.model.LibraryFolder
@@ -199,6 +203,39 @@ fun GoodReaderApp() {
     var loading by remember { mutableStateOf(false) }
     val snackbar = remember { SnackbarHostState() }
     val libraryScope = rememberCoroutineScope()
+    var pendingHighlightsMarkdown by remember { mutableStateOf<String?>(null) }
+    var pendingRestoreUri by remember { mutableStateOf<Uri?>(null) }
+    var showRestoreConfirmation by remember { mutableStateOf(false) }
+
+    val backupCreateLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { destination ->
+        if (destination != null) libraryScope.launch {
+            runCatching { LibraryBackupManager.export(context, destination) }
+                .onSuccess { result ->
+                    snackbar.showSnackbar("Backup saved · ${result.books} books · ${result.folders} folders · ${result.fonts} fonts")
+                }
+                .onFailure { error -> snackbar.showSnackbar(error.message ?: "Could not create the backup.") }
+        }
+    }
+    val backupOpenLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { source ->
+        if (source != null) {
+            pendingRestoreUri = source
+            showRestoreConfirmation = true
+        }
+    }
+    val highlightsCreateLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/markdown")) { destination ->
+        val markdown = pendingHighlightsMarkdown
+        pendingHighlightsMarkdown = null
+        if (destination != null && markdown != null) libraryScope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    val output = context.contentResolver.openOutputStream(destination, "w")
+                        ?: error("Could not create the highlights file.")
+                    output.use { it.write(markdown.toByteArray(Charsets.UTF_8)) }
+                }
+            }.onSuccess { snackbar.showSnackbar("Highlights exported successfully.") }
+                .onFailure { error -> snackbar.showSnackbar(error.message ?: "Could not export highlights.") }
+        }
+    }
     val activeBook = library.firstOrNull { it.id == selectedBookId }
 
     LaunchedEffect(settings) { saveSettings(context, settings) }
@@ -268,7 +305,38 @@ fun GoodReaderApp() {
                         folder.id
                     },
                     onMoveBooks = { ids, folderId -> library = repository.moveBooks(ids, folderId) },
-                    onDeleteBooks = { ids -> library = repository.removeBooks(ids) },
+                    onDeleteBooks = { ids ->
+                        library.filter { it.id in ids }.forEach { book ->
+                            runCatching {
+                                context.contentResolver.releasePersistableUriPermission(
+                                    Uri.parse(book.uri), android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                                )
+                            }
+                        }
+                        library = repository.removeBooks(ids)
+                    },
+                    onRenameFolder = { folderId, name -> folders = repository.renameFolder(folderId, name) },
+                    onDeleteFolder = { folderId ->
+                        folders = repository.deleteFolder(folderId)
+                        library = repository.load()
+                    },
+                    onBackup = { backupCreateLauncher.launch("GoodReader-backup.zip") },
+                    onRestore = { backupOpenLauncher.launch(arrayOf("*/*")) },
+                    onExportHighlights = { ids ->
+                        libraryScope.launch {
+                            val selectedBooks = library.filter { it.id in ids }
+                            runCatching { HighlightsExporter.buildMarkdown(context, selectedBooks) }
+                                .onSuccess { markdown ->
+                                    if (markdown.isBlank()) snackbar.showSnackbar("No text highlights were found in the selected books.")
+                                    else {
+                                        pendingHighlightsMarkdown = markdown
+                                        highlightsCreateLauncher.launch("GoodReader-highlights.md")
+                                    }
+                                }
+                                .onFailure { error -> snackbar.showSnackbar(error.message ?: "Could not prepare highlights.") }
+                        }
+                    },
+                    onBackup = { backupCreateLauncher.launch("GoodReader-backup.zip") },
                     snackbarHostState = snackbar,
                 )
             } else {
@@ -282,6 +350,7 @@ fun GoodReaderApp() {
                     onProgress = { progress ->
                         library = repository.update(activeBook.id) { it.copy(progress = progress, lastOpened = System.currentTimeMillis()) }
                     },
+                    onReadingTime = { seconds -> library = repository.addReadingTime(activeBook.id, seconds) },
                     onBookmark = { location ->
                         library = repository.update(activeBook.id) {
                             it.copy(bookmarked = !it.bookmarked, bookmarkLocation = location)
@@ -298,6 +367,35 @@ fun GoodReaderApp() {
                 )
             }
         }
+        if (showRestoreConfirmation) {
+            AlertDialog(
+                onDismissRequest = { showRestoreConfirmation = false; pendingRestoreUri = null },
+                title = { Text("Restore GoodReader backup?") },
+                text = {
+                    Text("This replaces the current library and reading settings. The backup contains book details, progress, highlights, folders and custom fonts, but not the original book files. On another device, you may need to import the books again.")
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        val source = pendingRestoreUri
+                        pendingRestoreUri = null
+                        showRestoreConfirmation = false
+                        if (source != null) libraryScope.launch {
+                            runCatching { LibraryBackupManager.restore(context, source) }
+                                .onSuccess { result ->
+                                    library = repository.load()
+                                    folders = repository.loadFolders()
+                                    selectedBookId = null
+                                    snackbar.showSnackbar("Backup restored · ${result.books} books · ${result.folders} folders")
+                                }
+                                .onFailure { error -> snackbar.showSnackbar(error.message ?: "Could not restore this backup.") }
+                        }
+                    }) { Text("Restore") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showRestoreConfirmation = false; pendingRestoreUri = null }) { Text("Cancel") }
+                },
+            )
+        }
     }
 }
 
@@ -310,6 +408,11 @@ private fun LibraryScreen(
     onCreateFolder: (String, Set<String>) -> String,
     onMoveBooks: (Set<String>, String?) -> Unit,
     onDeleteBooks: (Set<String>) -> Unit,
+    onRenameFolder: (String, String) -> Unit,
+    onDeleteFolder: (String) -> Unit,
+    onBackup: () -> Unit,
+    onRestore: () -> Unit,
+    onExportHighlights: (Set<String>) -> Unit,
     snackbarHostState: SnackbarHostState,
 ) {
     val context = LocalContext.current
@@ -321,12 +424,26 @@ private fun LibraryScreen(
     var newFolderName by remember { mutableStateOf("") }
     var showBulkDelete by remember { mutableStateOf(false) }
     var showMoveFolder by remember { mutableStateOf(false) }
+    var sortBy by rememberSaveable { mutableStateOf("recent") }
+    var showManageFolder by remember { mutableStateOf(false) }
+    var showDeleteFolderConfirm by remember { mutableStateOf(false) }
+    var managedFolderName by remember { mutableStateOf("") }
 
     val folderBooks = selectedFolderId?.let { folderId -> books.filter { it.folderId == folderId } } ?: books
-    val filtered = folderBooks.filter {
+    val sortedFolderBooks = when (sortBy) {
+        "title" -> folderBooks.sortedBy { it.title.lowercase() }
+        "progress" -> folderBooks.sortedByDescending { it.progress }
+        else -> folderBooks.sortedByDescending { it.lastOpened }
+    }
+    val filtered = sortedFolderBooks.filter {
         it.title.contains(query, ignoreCase = true) || it.format.contains(query, ignoreCase = true)
     }
-    val recentBook = folderBooks.firstOrNull()
+    val recentBook = folderBooks.maxByOrNull { it.lastOpened }
+
+    LaunchedEffect(selectedFolderId) {
+        selectedBookIds = emptySet()
+        selectionMode = false
+    }
 
     fun toggleSelected(bookId: String) {
         selectedBookIds = if (bookId in selectedBookIds) selectedBookIds - bookId else selectedBookIds + bookId
@@ -366,8 +483,14 @@ private fun LibraryScreen(
                         Text("Your library", fontSize = 30.sp, fontWeight = FontWeight.Bold, color = BrandInk)
                         Text("A little more room for good books.", fontSize = 13.sp, color = Color(0xFF77766F))
                     }
-                    Box(Modifier.size(52.dp).clip(RoundedCornerShape(17.dp)).background(BrandInk), contentAlignment = Alignment.Center) {
-                        Icon(Icons.Filled.MenuBook, contentDescription = "GoodReader", tint = Color(0xFFF5EFE4), modifier = Modifier.size(27.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            TextButton(onClick = onBackup) { Text("BACK UP", fontSize = 9.sp, letterSpacing = 0.8.sp) }
+                            TextButton(onClick = onRestore) { Text("RESTORE", fontSize = 9.sp, letterSpacing = 0.8.sp) }
+                        }
+                        Box(Modifier.size(52.dp).clip(RoundedCornerShape(17.dp)).background(BrandInk), contentAlignment = Alignment.Center) {
+                            Icon(Icons.Filled.MenuBook, contentDescription = "GoodReader", tint = Color(0xFFF5EFE4), modifier = Modifier.size(27.dp))
+                        }
                     }
                 }
             }
@@ -392,6 +515,11 @@ private fun LibraryScreen(
                             )
                             Spacer(Modifier.height(4.dp))
                             Text("Everything you choose to read, in one place.", fontSize = 12.sp, color = Color(0xFFB8B8AD))
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                "${books.count { it.progress >= 0.99f }} FINISHED  ·  ${formatReadingTime(books.sumOf { it.totalReadingSeconds })} READ",
+                                fontSize = 10.sp, letterSpacing = 0.7.sp, color = Color(0xFFD4C8B6)
+                            )
                         }
                         Text(books.size.toString().padStart(2, '0'), fontSize = 42.sp, color = Color(0xFFD4B78D), fontWeight = FontWeight.Light)
                     }
@@ -447,15 +575,36 @@ private fun LibraryScreen(
 
             item {
                 Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("SORT", fontSize = 9.sp, letterSpacing = 1.1.sp, color = Color(0xFF88847C), fontWeight = FontWeight.Bold)
+                    FilterChip(selected = sortBy == "recent", onClick = { sortBy = "recent" }, label = { Text("Recently read") })
+                    FilterChip(selected = sortBy == "title", onClick = { sortBy = "title" }, label = { Text("Title A–Z") })
+                    FilterChip(selected = sortBy == "progress", onClick = { sortBy = "progress" }, label = { Text("Progress") })
+                }
+            }
+
+            item {
+                Row(
                     Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text("FOLDERS", fontSize = 10.sp, letterSpacing = 1.5.sp, color = Color(0xFF77766F), fontWeight = FontWeight.Bold)
-                    TextButton(onClick = { newFolderName = ""; showCreateFolder = true }) {
-                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("New folder")
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (selectedFolderId != null) {
+                            TextButton(onClick = {
+                                managedFolderName = folders.firstOrNull { it.id == selectedFolderId }?.name.orEmpty()
+                                showManageFolder = true
+                            }) { Text("Manage") }
+                        }
+                        TextButton(onClick = { newFolderName = ""; showCreateFolder = true }) {
+                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("New folder")
+                        }
                     }
                 }
                 Row(
@@ -495,6 +644,7 @@ private fun LibraryScreen(
                         ) {
                             TextButton(onClick = { showMoveFolder = true }, enabled = selectedBookIds.isNotEmpty()) { Text("Move") }
                             TextButton(onClick = { newFolderName = ""; showCreateFolder = true }, enabled = selectedBookIds.isNotEmpty()) { Text("Create folder") }
+                            TextButton(onClick = { onExportHighlights(selectedBookIds) }, enabled = selectedBookIds.isNotEmpty()) { Text("Export highlights") }
                             TextButton(onClick = { showBulkDelete = true }, enabled = selectedBookIds.isNotEmpty()) { Text("Delete", color = MaterialTheme.colorScheme.error) }
                         }
                     }
@@ -630,6 +780,58 @@ private fun LibraryScreen(
             dismissButton = { TextButton(onClick = { showBulkDelete = false }) { Text("Cancel") } },
         )
     }
+
+    if (showManageFolder) {
+        AlertDialog(
+            onDismissRequest = { showManageFolder = false },
+            title = { Text("Manage folder") },
+            text = {
+                OutlinedTextField(
+                    value = managedFolderName,
+                    onValueChange = { managedFolderName = it },
+                    singleLine = true,
+                    label = { Text("Folder name") },
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val folderId = selectedFolderId
+                    if (folderId != null) runCatching { onRenameFolder(folderId, managedFolderName) }
+                        .onSuccess { showManageFolder = false }
+                        .onFailure { error ->
+                            android.widget.Toast.makeText(context, error.message ?: "Could not rename folder.", android.widget.Toast.LENGTH_LONG).show()
+                        }
+                }, enabled = managedFolderName.trim().isNotEmpty()) { Text("Save") }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = {
+                        showManageFolder = false
+                        showDeleteFolderConfirm = true
+                    }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+                    TextButton(onClick = { showManageFolder = false }) { Text("Cancel") }
+                }
+            },
+        )
+    }
+
+    if (showDeleteFolderConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDeleteFolderConfirm = false },
+            title = { Text("Delete this folder?") },
+            text = { Text("The folder will be removed. Its books will remain in your library and move to All books.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    selectedFolderId?.let(onDeleteFolder)
+                    selectedFolderId = null
+                    selectedBookIds = emptySet()
+                    selectionMode = false
+                    showDeleteFolderConfirm = false
+                }) { Text("Delete folder", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { showDeleteFolderConfirm = false }) { Text("Cancel") } },
+        )
+    }
 }
 
 @Composable
@@ -694,6 +896,13 @@ private fun BookRow(
     }
 }
 
+private fun formatReadingTime(totalSeconds: Long): String {
+    val safeMinutes = totalSeconds.coerceAtLeast(0L) / 60L
+    val hours = safeMinutes / 60L
+    val minutes = safeMinutes % 60L
+    return if (hours > 0) "${hours}h ${minutes}m" else "${safeMinutes}m"
+}
+
 private fun coverColor(format: String): Color = when (format.lowercase()) {
     "pdf" -> Color(0xFF8B5C4E)
     "epub" -> Color(0xFF58766D)
@@ -711,6 +920,7 @@ private fun ReaderScreen(
     onSettingsChange: (ReaderSettings) -> Unit,
     onBack: () -> Unit,
     onProgress: (Float) -> Unit,
+    onReadingTime: (Long) -> Unit,
     onBookmark: (Float) -> Unit,
     onHighlight: (Int, Int, Long) -> Unit,
     snackbarHostState: SnackbarHostState,
@@ -730,6 +940,21 @@ private fun ReaderScreen(
     val colors = readerColors(settings)
     val context = LocalContext.current
     val view = LocalView.current
+    LaunchedEffect(book.id) {
+        var lastCommit = SystemClock.elapsedRealtime()
+        try {
+            while (true) {
+                delay(15_000)
+                val now = SystemClock.elapsedRealtime()
+                val seconds = ((now - lastCommit) / 1000L).coerceAtLeast(1L)
+                onReadingTime(seconds)
+                lastCommit = now
+            }
+        } finally {
+            val pendingSeconds = ((SystemClock.elapsedRealtime() - lastCommit) / 1000L).coerceAtLeast(0L)
+            if (pendingSeconds >= 3L) onReadingTime(pendingSeconds)
+        }
+    }
     var showAiSetup by remember { mutableStateOf(false) }
     var showAiDialog by remember { mutableStateOf(false) }
     var aiLoading by remember { mutableStateOf(false) }
@@ -1453,22 +1678,34 @@ private fun TextReader(
         val pageHeightPx = with(density) {
             (maxHeight - 100.dp).toPx().roundToInt().coerceAtLeast(220)
         }
-        val pages = remember(
-            content.text, settings.fontSize, settings.lineSpacing, settings.fontFamily, settings.persianFontFamily,
-            pageWidthPx, pageHeightPx, density.density,
+        val pagesState = produceState(
+            initialValue = emptyList<TextPage>(),
+            content.text,
+            settings.fontSize,
+            settings.lineSpacing,
+            settings.fontFamily,
+            settings.persianFontFamily,
+            pageWidthPx,
+            pageHeightPx,
+            density.density,
+            isRtl,
         ) {
-            paginateText(
-                text = content.text,
-                fontSizeSp = settings.fontSize,
-                lineSpacing = settings.lineSpacing,
-                widthPx = pageWidthPx,
-                heightPx = pageHeightPx,
-                typeface = englishTypeface,
-                persianTypeface = persianTypeface,
-                density = density.density,
-                isRtl = isRtl,
-            )
+            value = emptyList()
+            value = withContext(Dispatchers.Default) {
+                paginateText(
+                    text = content.text,
+                    fontSizeSp = settings.fontSize,
+                    lineSpacing = settings.lineSpacing,
+                    widthPx = pageWidthPx,
+                    heightPx = pageHeightPx,
+                    typeface = englishTypeface,
+                    persianTypeface = persianTypeface,
+                    density = density.density,
+                    isRtl = isRtl,
+                )
+            }
         }
+        val pages = pagesState.value
         val startPage = remember(pages.size) {
             (initialProgress.coerceIn(0f, 1f) * (pages.size - 1).coerceAtLeast(0)).roundToInt()
         }
@@ -1553,7 +1790,9 @@ private fun TextReader(
 
         if (settings.mode == ReaderMode.PAGE) {
             Box(Modifier.fillMaxSize()) {
-                HorizontalPager(
+                if (pages.isEmpty()) {
+                    CircularProgressIndicator(Modifier.align(Alignment.Center), color = BrandAccent)
+                } else HorizontalPager(
                     state = pagerState,
                     modifier = Modifier.fillMaxSize(),
                     pageSpacing = 14.dp,
