@@ -11,21 +11,33 @@ import android.net.Uri
 import androidx.documentfile.provider.DocumentFile
 import android.os.ParcelFileDescriptor
 import android.text.Layout
+import android.text.Spannable
 import android.text.SpannableString
+import android.text.Selection
+import android.text.method.LinkMovementMethod
+import android.text.style.BackgroundColorSpan
+import android.text.style.ClickableSpan
+import android.text.style.ForegroundColorSpan
+import android.text.style.UnderlineSpan
 import android.text.Spanned
 import android.text.style.MetricAffectingSpan
 import android.text.StaticLayout
 import android.text.TextDirectionHeuristics
 import android.text.TextPaint
 import android.view.WindowManager
+import android.view.Gravity
+import android.view.View
+import android.widget.TextView
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.WindowCompat
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -45,13 +57,14 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.foundation.text.selection.rememberSelectionState
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -95,7 +108,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -119,6 +132,8 @@ import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
@@ -700,10 +715,8 @@ private fun ReaderScreen(
                     links = content.links,
                     onHighlight = onHighlight,
                     onShareQuote = { quote ->
-                        runCatching { shareQuoteStory(context, renderQuoteStory(quote, book.title)) }
-                            .onFailure { error ->
-                                android.widget.Toast.makeText(context, error.message ?: "Could not share the quote image.", android.widget.Toast.LENGTH_LONG).show()
-                            }
+                        quoteDraft = quote
+                        showQuoteDialog = true
                     },
                     onLinkClick = { link ->
                         if (link.isFootnote) {
@@ -721,45 +734,17 @@ private fun ReaderScreen(
     }
 
     if (showQuoteDialog && content != null) {
-        val storyBitmap = remember(quoteDraft, book.title) {
-            renderQuoteStory(quoteDraft.ifBlank { "A passage worth keeping." }, book.title)
-        }
-        AlertDialog(
-            onDismissRequest = { showQuoteDialog = false },
-            title = { Text("Quote studio", fontWeight = FontWeight.SemiBold) },
-            text = {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("Turn a passage into a shareable story.", fontSize = 12.sp, color = colors.secondary)
-                    Spacer(Modifier.height(12.dp))
-                    Image(bitmap = storyBitmap.asImageBitmap(), contentDescription = "Instagram story preview",
-                        modifier = Modifier.fillMaxWidth(0.58f).height(190.dp).clip(RoundedCornerShape(14.dp)))
-                    Spacer(Modifier.height(12.dp))
-                    OutlinedTextField(value = quoteDraft, onValueChange = { quoteDraft = it },
-                        placeholder = { Text("Paste or write your quote") }, minLines = 3, maxLines = 5,
-                        modifier = Modifier.fillMaxWidth())
-                    Spacer(Modifier.height(5.dp))
-                    Text("The book title will appear as the source.", fontSize = 10.sp, color = colors.secondary)
+        QuoteEditorDialog(
+            initialQuote = quoteDraft,
+            initialSource = book.title,
+            onDismiss = { showQuoteDialog = false },
+            onShare = { quote, source, background, font, fontSize, strokes ->
+                runCatching {
+                    shareQuoteStory(context, renderQuoteStory(quote, source, background, font, fontSize, strokes))
+                }.onFailure { error ->
+                    android.widget.Toast.makeText(context, error.message ?: "Could not share the quote image.", android.widget.Toast.LENGTH_LONG).show()
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    val quote = quoteDraft.trim()
-                    if (quote.isNotBlank()) {
-                        val start = content.text.indexOf(quote)
-                        if (start >= 0) onHighlight(start, start + quote.length, DEFAULT_HIGHLIGHT_COLOR)
-                        runCatching { shareQuoteStory(context, storyBitmap) }
-                            .onFailure { android.widget.Toast.makeText(context, it.message ?: "Could not share the quote image.", android.widget.Toast.LENGTH_LONG).show() }
-                    }
-                    showQuoteDialog = false
-                }, enabled = quoteDraft.isNotBlank()) { Text("Share to Instagram") }
-            },
-            dismissButton = {
-                TextButton(onClick = {
-                    val quote = quoteDraft.trim()
-                    val start = content.text.indexOf(quote)
-                    if (quote.isNotBlank() && start >= 0) onHighlight(start, start + quote.length, DEFAULT_HIGHLIGHT_COLOR)
-                    showQuoteDialog = false
-                }) { Text("Highlight") }
+                showQuoteDialog = false
             },
         )
     }
