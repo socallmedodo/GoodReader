@@ -101,6 +101,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -118,6 +119,7 @@ import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -301,125 +303,201 @@ private fun LibraryScreen(
     var showDeleteFor by remember { mutableStateOf<LibraryBook?>(null) }
     val filtered = books.filter { it.title.contains(query, ignoreCase = true) || it.format.contains(query, ignoreCase = true) }
     val recentBook = books.firstOrNull()
+
     Scaffold(
         containerColor = AppBackground,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         floatingActionButton = {
-            Button(onClick = onImport, shape = RoundedCornerShape(18.dp),
+            Button(
+                onClick = onImport,
+                shape = RoundedCornerShape(18.dp),
                 contentPadding = PaddingValues(horizontal = 20.dp, vertical = 15.dp),
-                elevation = androidx.compose.material3.ButtonDefaults.buttonElevation(defaultElevation = 5.dp)) {
+                elevation = androidx.compose.material3.ButtonDefaults.buttonElevation(defaultElevation = 5.dp),
+            ) {
                 Icon(Icons.Default.Add, contentDescription = null)
                 Spacer(Modifier.width(9.dp))
                 Text("IMPORT BOOK", fontSize = 12.sp, letterSpacing = 1.sp, fontWeight = FontWeight.Bold)
             }
         },
     ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 20.dp).padding(top = 18.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                Column {
-                    Text("GOODREADER", fontSize = 11.sp, letterSpacing = 2.4.sp, fontWeight = FontWeight.Bold, color = BrandAccent)
-                    Spacer(Modifier.height(5.dp))
-                    Text("Your library", fontSize = 30.sp, fontWeight = FontWeight.Bold, color = BrandInk)
-                    Text("A little more room for good books.", fontSize = 13.sp, color = Color(0xFF77766F))
-                    Spacer(Modifier.height(9.dp))
-                    OutlinedButton(onClick = onImportFolder, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        shape = RoundedCornerShape(12.dp)) {
-                        Text("SCAN A FOLDER", fontSize = 10.sp, letterSpacing = 0.8.sp)
-                    }
-                }
-                Box(Modifier.size(52.dp).clip(RoundedCornerShape(17.dp)).background(BrandInk), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Filled.MenuBook, contentDescription = "GoodReader", tint = Color(0xFFF5EFE4), modifier = Modifier.size(27.dp))
-                }
-            }
-            Spacer(Modifier.height(22.dp))
-            Card(Modifier.fillMaxWidth(), shape = RoundedCornerShape(25.dp),
-                colors = CardDefaults.cardColors(containerColor = BrandInk),
-                elevation = CardDefaults.cardElevation(defaultElevation = 7.dp)) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 21.dp, vertical = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("YOUR READING SPACE", fontSize = 10.sp, letterSpacing = 1.8.sp, color = Color(0xFFC9B99F), fontWeight = FontWeight.SemiBold)
-                        Spacer(Modifier.height(8.dp))
-                        Text(if (books.isEmpty()) "Start with one good book." else "${books.size} books, one library.",
-                            fontSize = 18.sp, color = Color(0xFFF8F3E9), fontWeight = FontWeight.SemiBold)
-                        Spacer(Modifier.height(4.dp))
-                        Text("Everything you read, in one place.", fontSize = 12.sp, color = Color(0xFFB8B8AD))
-                    }
-                    Text(books.size.toString().padStart(2, '0'), fontSize = 42.sp, color = Color(0xFFD4B78D), fontWeight = FontWeight.Light)
-                }
-            }
-            if (recentBook != null) {
-                Spacer(Modifier.height(18.dp))
-                Text("PICK UP WHERE YOU LEFT OFF", fontSize = 10.sp, letterSpacing = 1.6.sp, color = Color(0xFF77766F), fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(9.dp))
-                Card(Modifier.fillMaxWidth().clickable { onOpen(recentBook) }, shape = RoundedCornerShape(20.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color.White),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)) {
-                    Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.width(48.dp).height(62.dp).clip(RoundedCornerShape(8.dp)).background(coverColor(recentBook.format)),
-                            contentAlignment = Alignment.Center) {
-                            Icon(Icons.Filled.MenuBook, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
+        LazyColumn(
+            modifier = Modifier.fillMaxSize().padding(padding),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 112.dp),
+            verticalArrangement = Arrangement.spacedBy(17.dp),
+        ) {
+            item {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column {
+                        Text("GOODREADER", fontSize = 11.sp, letterSpacing = 2.4.sp, fontWeight = FontWeight.Bold, color = BrandAccent)
+                        Spacer(Modifier.height(5.dp))
+                        Text("Your library", fontSize = 30.sp, fontWeight = FontWeight.Bold, color = BrandInk)
+                        Text("A little more room for good books.", fontSize = 13.sp, color = Color(0xFF77766F))
+                        Spacer(Modifier.height(9.dp))
+                        OutlinedButton(
+                            onClick = onImportFolder,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            shape = RoundedCornerShape(12.dp),
+                        ) {
+                            Text("SCAN A FOLDER", fontSize = 10.sp, letterSpacing = 0.8.sp)
                         }
-                        Spacer(Modifier.width(13.dp))
+                    }
+                    Box(Modifier.size(52.dp).clip(RoundedCornerShape(17.dp)).background(BrandInk), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Filled.MenuBook, contentDescription = "GoodReader", tint = Color(0xFFF5EFE4), modifier = Modifier.size(27.dp))
+                    }
+                }
+            }
+
+            item {
+                Card(
+                    Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(25.dp),
+                    colors = CardDefaults.cardColors(containerColor = BrandInk),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 7.dp),
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 21.dp, vertical = 20.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         Column(Modifier.weight(1f)) {
-                            Text(recentBook.title, fontSize = 15.sp, maxLines = 1, fontWeight = FontWeight.SemiBold, color = BrandInk)
+                            Text("YOUR READING SPACE", fontSize = 10.sp, letterSpacing = 1.8.sp, color = Color(0xFFC9B99F), fontWeight = FontWeight.SemiBold)
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                if (books.isEmpty()) "Start with one good book." else "\${books.size} books, one library.",
+                                fontSize = 18.sp, color = Color(0xFFF8F3E9), fontWeight = FontWeight.SemiBold,
+                            )
                             Spacer(Modifier.height(4.dp))
-                            Text("${(recentBook.progress * 100).roundToInt()}% completed  ·  ${recentBook.format.uppercase()}",
-                                fontSize = 11.sp, color = Color(0xFF85847D))
-                            Spacer(Modifier.height(9.dp))
-                            Box(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(Color(0xFFECE9E2))) {
-                                Box(Modifier.fillMaxWidth(recentBook.progress.coerceIn(0f, 1f)).height(4.dp).clip(CircleShape).background(BrandAccent))
+                            Text("Everything you read, in one place.", fontSize = 12.sp, color = Color(0xFFB8B8AD))
+                        }
+                        Text(books.size.toString().padStart(2, '0'), fontSize = 42.sp, color = Color(0xFFD4B78D), fontWeight = FontWeight.Light)
+                    }
+                }
+            }
+
+            if (recentBook != null) {
+                item {
+                    Text("PICK UP WHERE YOU LEFT OFF", fontSize = 10.sp, letterSpacing = 1.6.sp, color = Color(0xFF77766F), fontWeight = FontWeight.Bold)
+                    Card(
+                        Modifier.fillMaxWidth().clickable { onOpen(recentBook) },
+                        shape = RoundedCornerShape(20.dp),
+                        colors = CardDefaults.cardColors(containerColor = Color.White),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
+                    ) {
+                        Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.width(48.dp).height(62.dp).clip(RoundedCornerShape(8.dp)).background(coverColor(recentBook.format))) {
+                                BookCoverThumbnail(recentBook, Modifier.fillMaxSize())
+                            }
+                            Spacer(Modifier.width(13.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(recentBook.title, fontSize = 15.sp, maxLines = 1, fontWeight = FontWeight.SemiBold, color = BrandInk)
+                                Spacer(Modifier.height(4.dp))
+                                Text("\${(recentBook.progress * 100).roundToInt()}% completed  ·  \${recentBook.format.uppercase()}",
+                                    fontSize = 11.sp, color = Color(0xFF85847D))
+                                Spacer(Modifier.height(9.dp))
+                                Box(Modifier.fillMaxWidth().height(4.dp).clip(CircleShape).background(Color(0xFFECE9E2))) {
+                                    Box(Modifier.fillMaxWidth(recentBook.progress.coerceIn(0f, 1f)).height(4.dp).clip(CircleShape).background(BrandAccent))
+                                }
                             }
                         }
                     }
                 }
             }
-            Spacer(Modifier.height(19.dp))
-            OutlinedTextField(value = query, onValueChange = { query = it }, modifier = Modifier.fillMaxWidth(),
-                singleLine = true, placeholder = { Text("Search your library") },
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) }, shape = RoundedCornerShape(17.dp),
-                colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = Color.White, unfocusedContainerColor = Color.White,
-                    focusedBorderColor = BrandAccent, unfocusedBorderColor = Color(0xFFE8E3DA)))
-            Spacer(Modifier.height(18.dp))
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("All books", fontSize = 19.sp, fontWeight = FontWeight.Bold, color = BrandInk)
-                Text("${filtered.size} TITLES", fontSize = 10.sp, letterSpacing = 1.2.sp, color = Color(0xFF8A887F))
+
+            item {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    placeholder = { Text("Search your library") },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                    shape = RoundedCornerShape(17.dp),
+                    colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = Color.White,
+                        unfocusedContainerColor = Color.White,
+                        focusedBorderColor = BrandAccent,
+                        unfocusedBorderColor = Color(0xFFE8E3DA),
+                    ),
+                )
             }
-            Spacer(Modifier.height(10.dp))
+
+            item {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text("All books", fontSize = 19.sp, fontWeight = FontWeight.Bold, color = BrandInk)
+                    Text("\${filtered.size} TITLES", fontSize = 10.sp, letterSpacing = 1.2.sp, color = Color(0xFF8A887F))
+                }
+            }
+
             if (filtered.isEmpty()) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(Icons.Filled.MenuBook, contentDescription = null, tint = Color(0xFFB7A99A), modifier = Modifier.size(46.dp))
-                        Spacer(Modifier.height(12.dp))
-                        Text(if (books.isEmpty()) "Your library is waiting." else "No matching books", color = Color(0xFF77766F), fontWeight = FontWeight.SemiBold)
-                        Text("Import an EPUB, PDF or document to get started.", color = Color(0xFF99968E), fontSize = 12.sp)
+                item {
+                    Box(Modifier.fillMaxWidth().height(180.dp), contentAlignment = Alignment.Center) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Icon(Icons.Filled.MenuBook, contentDescription = null, tint = Color(0xFFB7A99A), modifier = Modifier.size(46.dp))
+                            Spacer(Modifier.height(12.dp))
+                            Text(if (books.isEmpty()) "Your library is waiting." else "No matching books", color = Color(0xFF77766F), fontWeight = FontWeight.SemiBold)
+                            Text("Import an EPUB, PDF or document to get started.", color = Color(0xFF99968E), fontSize = 12.sp)
+                        }
                     }
                 }
             } else {
-                LazyColumn(contentPadding = PaddingValues(bottom = 104.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
-                    items(filtered, key = { it.id }) { book -> BookRow(book, { onOpen(book) }, { showDeleteFor = book }) }
+                items(filtered, key = { it.id }) { book ->
+                    BookRow(book, { onOpen(book) }, { showDeleteFor = book })
                 }
             }
         }
     }
+
     showDeleteFor?.let { book ->
-        AlertDialog(onDismissRequest = { showDeleteFor = null },
+        AlertDialog(
+            onDismissRequest = { showDeleteFor = null },
             title = { Text("Remove from library?") },
-            text = { Text("\"${book.title}\" will be removed from GoodReader. The original file will stay on your device.") },
+            text = { Text("\"\${book.title}\" will be removed from GoodReader. The original file will stay on your device.") },
             confirmButton = { TextButton(onClick = { onRemove(book); showDeleteFor = null }) { Text("Remove") } },
-            dismissButton = { TextButton(onClick = { showDeleteFor = null }) { Text("Cancel") } })
+            dismissButton = { TextButton(onClick = { showDeleteFor = null }) { Text("Cancel") } },
+        )
+    }
+}
+
+@Composable
+private fun BookCoverThumbnail(book: LibraryBook, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val bitmap by produceState<Bitmap?>(initialValue = null, book.uri, book.format, book.title) {
+        value = withContext(Dispatchers.IO) {
+            BookCoverLoader.load(context, Uri.parse(book.uri), book.format, book.title)
+        }
+    }
+    if (bitmap != null) {
+        Image(
+            bitmap = bitmap!!.asImageBitmap(),
+            contentDescription = "\${book.title} cover",
+            modifier = modifier,
+            contentScale = ContentScale.Crop,
+        )
+    } else {
+        Box(modifier.background(coverColor(book.format)), contentAlignment = Alignment.Center) {
+            Icon(Icons.Filled.MenuBook, contentDescription = null, tint = Color.White, modifier = Modifier.size(25.dp))
+        }
     }
 }
 
 @Composable
 private fun BookRow(book: LibraryBook, onClick: () -> Unit, onLongClick: () -> Unit) {
-    Card(Modifier.fillMaxWidth().combinedClickable(onClick = onClick, onLongClick = onLongClick),
-        shape = RoundedCornerShape(19.dp), colors = CardDefaults.cardColors(containerColor = Color.White),
-        elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)) {
+    Card(
+        Modifier.fillMaxWidth().combinedClickable(onClick = onClick, onLongClick = onLongClick),
+        shape = RoundedCornerShape(19.dp),
+        colors = CardDefaults.cardColors(containerColor = Color.White),
+        elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
+    ) {
         Row(Modifier.fillMaxWidth().padding(13.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.width(55.dp).height(72.dp).clip(RoundedCornerShape(9.dp)).background(coverColor(book.format)),
-                contentAlignment = Alignment.Center) {
-                Icon(Icons.Filled.MenuBook, contentDescription = null, tint = Color.White, modifier = Modifier.size(27.dp))
+            Box(Modifier.width(55.dp).height(72.dp).clip(RoundedCornerShape(9.dp)).background(coverColor(book.format))) {
+                BookCoverThumbnail(book, Modifier.fillMaxSize())
             }
             Spacer(Modifier.width(13.dp))
             Column(Modifier.weight(1f)) {
@@ -432,12 +510,13 @@ private fun BookRow(book: LibraryBook, onClick: () -> Unit, onLongClick: () -> U
                         Box(Modifier.fillMaxWidth(book.progress.coerceIn(0f, 1f)).height(4.dp).clip(CircleShape).background(BrandAccent))
                     }
                     Spacer(Modifier.width(8.dp))
-                    Text("${(book.progress * 100).roundToInt()}%", fontSize = 10.sp, color = Color(0xFF8A837A))
+                    Text("\${(book.progress * 100).roundToInt()}%", fontSize = 10.sp, color = Color(0xFF8A837A))
                 }
             }
         }
     }
 }
+
 private fun coverColor(format: String): Color = when (format.lowercase()) {
     "pdf" -> Color(0xFF8B5C4E)
     "epub" -> Color(0xFF58766D)
