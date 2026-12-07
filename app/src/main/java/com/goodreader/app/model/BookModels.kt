@@ -15,6 +15,13 @@ data class LibraryBook(
     val bookmarked: Boolean = false,
     val bookmarkLocation: Float = 0f,
     val highlights: List<HighlightRange> = emptyList(),
+    val folderId: String? = null,
+)
+
+/** A user-created folder in the local library. */
+data class LibraryFolder(
+    val id: String = UUID.randomUUID().toString(),
+    val name: String,
 )
 
 data class HighlightRange(
@@ -71,6 +78,7 @@ object ModelJson {
                 put("progress", book.progress.toDouble())
                 put("bookmarked", book.bookmarked)
                 put("bookmarkLocation", book.bookmarkLocation.toDouble())
+                put("folderId", book.folderId)
                 put("highlights", JSONArray().apply {
                     book.highlights.forEach { range ->
                         put(JSONObject().apply { put("start", range.start); put("end", range.end); put("color", range.color) })
@@ -97,6 +105,7 @@ object ModelJson {
                             progress = item.optDouble("progress", 0.0).toFloat().coerceIn(0f, 1f),
                             bookmarked = item.optBoolean("bookmarked", false),
                             bookmarkLocation = item.optDouble("bookmarkLocation", 0.0).toFloat().coerceIn(0f, 1f),
+                            folderId = item.optString("folderId").takeIf { it.isNotBlank() && it != "null" },
                             highlights = item.optJSONArray("highlights")?.let { ranges ->
                                 buildList {
                                     for (j in 0 until ranges.length()) {
@@ -109,6 +118,32 @@ object ModelJson {
                             }.orEmpty(),
                         )
                     )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun encodeFolders(folders: List<LibraryFolder>): String = JSONArray().apply {
+        folders.forEach { folder ->
+            put(JSONObject().apply {
+                put("id", folder.id)
+                put("name", folder.name)
+            })
+        }
+    }.toString()
+
+    fun decodeFolders(raw: String?): List<LibraryFolder> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val array = JSONArray(raw)
+            buildList {
+                for (i in 0 until array.length()) {
+                    val item = array.optJSONObject(i) ?: continue
+                    val name = item.optString("name").trim()
+                    if (name.isNotBlank()) add(LibraryFolder(
+                        id = item.optString("id").ifBlank { UUID.randomUUID().toString() },
+                        name = name,
+                    ))
                 }
             }
         }.getOrDefault(emptyList())
