@@ -82,20 +82,30 @@ export default {
           { role: "system", content: system },
           { role: "user", content: user },
         ],
-        max_tokens: 220,
+        max_completion_tokens: 320,
         temperature: 0.25,
+        chat_template_kwargs: {
+          enable_thinking: false,
+          clear_thinking: true,
+        },
       });
     } catch {
       return json({ error: "Cloudflare AI is temporarily unavailable or its daily allowance has been reached. Please try again later." }, 503);
     }
 
-    const answer = typeof result?.response === "string"
-      ? result.response.trim()
-      : typeof result?.choices?.[0]?.message?.content === "string"
-        ? result.choices[0].message.content.trim()
+    const messageContent = result?.choices?.[0]?.message?.content;
+    const chatAnswer = typeof messageContent === "string"
+      ? messageContent
+      : Array.isArray(messageContent)
+        ? messageContent.map((part) => typeof part?.text === "string" ? part.text : "").join("\\n")
         : "";
+    const answer = (
+      typeof result?.response === "string" ? result.response :
+      typeof result?.output_text === "string" ? result.output_text :
+      chatAnswer
+    ).trim();
 
-    if (!answer) return json({ error: "The AI model returned no explanation. Please try again." }, 502);
+    if (!answer) return json({ error: "The AI model completed without a text answer. Please try again." }, 502);
     return json({ answer, sources: [] });
   },
 };
