@@ -211,7 +211,7 @@ object BookCoverLoader {
         val path = href.substringBefore('#').substringBefore('?').replace("%20", " ")
         val parts = ArrayDeque<String>()
         (if (path.startsWith("/")) path.removePrefix("/") else listOf(base, path).filter { it.isNotBlank() }.joinToString("/"))
-            .replace('\\\\', '/').split('/').forEach {
+            .replace('\\', '/').split('/').forEach {
                 when (it) {
                     "", "." -> Unit
                     ".." -> if (parts.isNotEmpty()) parts.removeLast()
