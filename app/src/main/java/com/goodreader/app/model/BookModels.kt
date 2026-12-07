@@ -20,6 +20,7 @@ data class LibraryBook(
 data class HighlightRange(
     val start: Int,
     val end: Int,
+    val color: Long = 0xFFFFE08AL,
 )
 
 data class BookChapter(
@@ -48,6 +49,7 @@ enum class ReaderPalette { PAPER, WHITE, SEPIA, NIGHT }
 data class ReaderSettings(
     val fontSize: Float = 21f,
     val fontFamily: String = "serif",
+    val persianFontFamily: String = "naskh",
     val lineSpacing: Float = 1.75f,
     val pageMargin: Float = 22f,
     val palette: ReaderPalette = ReaderPalette.PAPER,
@@ -71,7 +73,7 @@ object ModelJson {
                 put("bookmarkLocation", book.bookmarkLocation.toDouble())
                 put("highlights", JSONArray().apply {
                     book.highlights.forEach { range ->
-                        put(JSONObject().apply { put("start", range.start); put("end", range.end) })
+                        put(JSONObject().apply { put("start", range.start); put("end", range.end); put("color", range.color) })
                     }
                 })
             })
@@ -101,7 +103,7 @@ object ModelJson {
                                         val range = ranges.optJSONObject(j) ?: continue
                                         val start = range.optInt("start", -1)
                                         val end = range.optInt("end", -1)
-                                        if (start >= 0 && end > start) add(HighlightRange(start, end))
+                                        if (start >= 0 && end > start) add(HighlightRange(start, end, range.optLong("color", 0xFFFFE08AL)))
                                     }
                                 }
                             }.orEmpty(),
