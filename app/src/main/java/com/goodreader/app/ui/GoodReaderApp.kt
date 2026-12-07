@@ -1812,8 +1812,19 @@ private fun TextReader(
         var selectedQuote by remember(content.text) { mutableStateOf("") }
         var clearSelection by remember(content.text) { mutableStateOf<(() -> Unit)?>(null) }
 
-        LaunchedEffect(pages.size, initialProgress) {
-            if (pages.isNotEmpty() && !initialPageApplied) {
+        LaunchedEffect(
+            settings.fontSize,
+            settings.lineSpacing,
+            settings.fontFamily,
+            settings.persianFontFamily,
+            pageWidthPx,
+            pageHeightPx,
+            density.density,
+        ) {
+            initialPageApplied = false
+        }
+        LaunchedEffect(pages.size, initialProgress, settings.mode, initialPageApplied) {
+            if (settings.mode == ReaderMode.PAGE && pages.isNotEmpty() && !initialPageApplied) {
                 pagerState.scrollToPage(startPage)
                 initialPageApplied = true
             }
@@ -1823,7 +1834,15 @@ private fun TextReader(
                 onProgress(pagerState.currentPage.toFloat() / (pages.size - 1).coerceAtLeast(1))
             }
         }
-        LaunchedEffect(settings.mode, pages.size, content.text.length) {
+        LaunchedEffect(
+            settings.mode,
+            pages.size,
+            content.text.length,
+            settings.fontSize,
+            settings.lineSpacing,
+            settings.fontFamily,
+            settings.persianFontFamily,
+        ) {
             if (settings.mode == ReaderMode.SCROLL && initialProgress > 0f) {
                 withFrameNanos { }
                 val info = scrollState.layoutInfo
