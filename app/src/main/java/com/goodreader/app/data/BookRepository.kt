@@ -17,7 +17,7 @@ class BookRepository(context: Context) {
         if (existingIndex >= 0) {
             val old = current.removeAt(existingIndex)
             current.add(book.copy(id = old.id, progress = old.progress,
-                bookmarked = old.bookmarked, bookmarkLocation = old.bookmarkLocation))
+                bookmarked = old.bookmarked, bookmarkLocation = old.bookmarkLocation, highlights = old.highlights))
         } else {
             current.add(book)
         }
