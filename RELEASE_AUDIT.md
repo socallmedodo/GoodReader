@@ -31,6 +31,7 @@ This audit reflects source inspection. It does not claim that every device-speci
 - Imports validate file extensions against the actual supported-format list before persisting a URI permission.
 - Highlights can be exported as Markdown for selected text-based books.
 - Selected-text notes are persisted with their source offsets; the library includes a global notes archive that can reopen the originating passage.
+- Global library settings expose default reader mode, theme, text size, keep-screen-on, and About information.
 - ZIP backup/restore covers library metadata, folders, reading settings, AI endpoint and custom fonts, with size and schema validation.
 - Unit tests cover library sorting, time formatting, persisted book data, legacy data defaults and malformed stored JSON.
 - Debug CI is configured to run `testDebugUnitTest` before building the APK.
@@ -65,12 +66,12 @@ The CI result and uploaded APK should be checked for the latest branch commit be
 - [ ] Test Arabic/Persian RTL, mixed Persian/Latin paragraphs, punctuation and custom fonts.
 - [ ] Test page and scroll modes, change font/spacing/theme, close and reopen the book, and verify position.
 - [ ] Test EPUB table of contents, chapter navigation, internal links and footnotes.
-- [ ] Test highlight add/change, quote-story share, Markdown export and backup/restore.
+- [ ] Test highlight add/change, quote-story share, Markdown export, selected-text note creation, global notes archive navigation/deletion, and backup/restore.
 - [ ] Test bookmark save, jump, update and remove.
 - [ ] Test search Find Next, wrap-around and no-result feedback.
 - [ ] Test PDF zoom/pan, first/last page and progress restore.
 - [ ] Test Insight with network available, network disconnected, and a rate-limit response.
-- [ ] Leave a book open, background the app and confirm reading-time tracking pauses.
+- [ ] Set a daily reading goal, accumulate reading time, background the app and confirm tracking pauses; verify the goal rolls over on the next local date.
 - [ ] Repeat key flows on at least one smaller device and one newer Android version.
 
 ## Release policy
