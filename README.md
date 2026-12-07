@@ -89,7 +89,8 @@ app/src/main/java/com/goodreader/app/
 │   └── ReadingStatsRepository.kt
 ├── model/
 │   ├── BookModels.kt
-│   └── LibraryTools.kt
+│   ├── LibraryTools.kt
+│   └── ReadingStats.kt
 └── ui/
     ├── GoodReaderApp.kt
     └── ReaderColors.kt
