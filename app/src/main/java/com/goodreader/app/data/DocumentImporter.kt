@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.util.Xml
 import com.goodreader.app.model.BookChapter
+import com.goodreader.app.model.BookLink
 import com.goodreader.app.model.LoadedBook
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -184,7 +185,7 @@ object DocumentImporter {
         while (target.isNotEmpty() && target.last() == ' ') target.setLength(target.length - 1)
         var existing = 0
         for (i in target.length - 1 downTo 0) {
-            if (target[i] == '\\n') existing++ else break
+            if (target[i] == 10.toChar()) existing++ else break
         }
         repeat((wanted - existing).coerceAtLeast(0)) { target.append(10.toChar()) }
     }
