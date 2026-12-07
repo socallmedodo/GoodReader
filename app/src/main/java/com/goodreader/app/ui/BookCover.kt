@@ -26,11 +26,12 @@ object BookCoverLoader {
         val key = sha256(uri.toString())
         val cacheDirectory = File(context.cacheDir, "book-covers").apply { mkdirs() }
         val cacheFile = File(cacheDirectory, "$key.png")
+        val sourceFile = File(cacheDirectory, "$key.source")
         if (cacheFile.exists() && cacheFile.length() > 0) {
-            BitmapFactory.decodeFile(cacheFile.absolutePath)?.let { sourceFile.delete(); return it }
+            sourceFile.delete()
+            BitmapFactory.decodeFile(cacheFile.absolutePath)?.let { return it }
         }
 
-        val sourceFile = File(cacheDirectory, "$key.source")
         if (!sourceFile.exists() || sourceFile.length() == 0L) {
             context.contentResolver.openInputStream(uri)?.use { input ->
                 sourceFile.outputStream().use { output ->
