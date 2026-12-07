@@ -39,3 +39,6 @@ No provider API key is embedded in the Android app or stored in this repository.
 ## Deployment
 
 Cloudflare Workers Builds should use the `feature/premium-reader-v2` production branch and `/backend` as the root directory.
+
+
+App integration: the Android client is preconfigured to use the deployed GoodReader Insight Worker endpoint.
