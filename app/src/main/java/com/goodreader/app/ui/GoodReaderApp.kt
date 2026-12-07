@@ -90,6 +90,8 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Divider
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -268,11 +270,16 @@ fun GoodReaderApp() {
                 var failed = 0
                 uris.forEach { uri ->
                     runCatching {
+                        val name = withContext(Dispatchers.IO) {
+                            uri.displayName(context) ?: "New book.txt"
+                        }
+                        val format = name.substringAfterLast('.', "txt").lowercase()
+                        require(format in DocumentImporter.supportedFormats) {
+                            "Unsupported file format: .${format}"
+                        }
                         context.contentResolver.takePersistableUriPermission(
                             uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
                         )
-                        val name = uri.displayName(context) ?: "New book.txt"
-                        val format = name.substringAfterLast('.', "txt").lowercase()
                         updated = repository.addOrTouch(
                             LibraryBook(uri = uri.toString(), title = name.substringBeforeLast('.', name), format = format)
                         )
@@ -358,7 +365,12 @@ fun GoodReaderApp() {
                     onReadingTime = { seconds -> library = repository.addReadingTime(activeBook.id, seconds) },
                     onBookmark = { location ->
                         library = repository.update(activeBook.id) {
-                            it.copy(bookmarked = !it.bookmarked, bookmarkLocation = location)
+                            it.copy(bookmarked = true, bookmarkLocation = location)
+                        }
+                    },
+                    onClearBookmark = {
+                        library = repository.update(activeBook.id) {
+                            it.copy(bookmarked = false, bookmarkLocation = 0f)
                         }
                     },
                     onHighlight = { start, end, color ->
@@ -924,11 +936,14 @@ private fun ReaderScreen(
     onProgress: (Float) -> Unit,
     onReadingTime: (Long) -> Unit,
     onBookmark: (Float) -> Unit,
+    onClearBookmark: () -> Unit,
     onHighlight: (Int, Int, Long) -> Unit,
     snackbarHostState: SnackbarHostState,
 ) {
     var showSettings by remember { mutableStateOf(false) }
     var showSearch by remember { mutableStateOf(false) }
+    var searchMessage by remember { mutableStateOf<String?>(null) }
+    var showBookmarkMenu by remember { mutableStateOf(false) }
     var showContents by remember { mutableStateOf(false) }
     var showQuoteDialog by remember { mutableStateOf(false) }
     var quoteDraft by remember(book.id) { mutableStateOf("") }
@@ -1125,9 +1140,48 @@ private fun ReaderScreen(
                     IconButton(onClick = { quoteDraft = ""; showQuoteDialog = true }, enabled = content?.text?.isNotEmpty() == true) {
                         Icon(Icons.Default.FormatQuote, contentDescription = "Create a quote", tint = BrandAccent)
                     }
-                    IconButton(onClick = { onBookmark(currentProgress) }) {
-                        Icon(if (book.bookmarked) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
-                            contentDescription = "Bookmark", tint = BrandAccent)
+                    Box {
+                        IconButton(
+                            onClick = {
+                                if (book.bookmarked) showBookmarkMenu = true
+                                else onBookmark(currentProgress)
+                            },
+                        ) {
+                            Icon(
+                                if (book.bookmarked) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
+                                contentDescription = if (book.bookmarked) "Bookmark options" else "Save bookmark",
+                                tint = BrandAccent,
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = showBookmarkMenu,
+                            onDismissRequest = { showBookmarkMenu = false },
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Go to saved bookmark") },
+                                onClick = {
+                                    seekProgress = book.bookmarkLocation
+                                    currentProgress = book.bookmarkLocation
+                                    seekVersion++
+                                    onProgress(book.bookmarkLocation)
+                                    showBookmarkMenu = false
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Update to current position") },
+                                onClick = {
+                                    onBookmark(currentProgress)
+                                    showBookmarkMenu = false
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Remove bookmark") },
+                                onClick = {
+                                    onClearBookmark()
+                                    showBookmarkMenu = false
+                                },
+                            )
+                        }
                     }
                     IconButton(onClick = { showSettings = true }) {
                         Icon(Icons.Default.Settings, contentDescription = "Reading settings", tint = colors.foreground)
@@ -1377,19 +1431,40 @@ private fun ReaderScreen(
             onDismissRequest = { showSearch = false },
             title = { Text("Search in book") },
             text = {
-                OutlinedTextField(value = searchText, onValueChange = { searchText = it },
-                    singleLine = true, placeholder = { Text("Search phrase") })
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = searchText,
+                        onValueChange = { searchText = it; searchMessage = null },
+                        singleLine = true,
+                        placeholder = { Text("Search phrase") },
+                    )
+                    searchMessage?.let { Text(it, color = colors.secondary, fontSize = 12.sp) }
+                }
             },
             confirmButton = {
-                TextButton(onClick = {
-                    val found = content.text.indexOf(searchText, ignoreCase = true)
-                    if (searchText.isNotBlank() && found >= 0) {
-                        jumpOffset = found
-                        showSearch = false
-                    } else {
-                        showSearch = false
-                    }
-                }) { Text("Find") }
+                Row {
+                    TextButton(onClick = {
+                        val term = searchText.trim()
+                        if (term.isBlank()) {
+                            searchMessage = "Enter a word or phrase to search."
+                        } else {
+                            val startAt = if (jumpOffset >= 0) {
+                                (jumpOffset + term.length).coerceAtMost(content.text.length)
+                            } else {
+                                (currentProgress * content.text.length).roundToInt().coerceIn(0, content.text.length)
+                            }
+                            val next = content.text.indexOf(term, startAt, ignoreCase = true)
+                            val found = if (next >= 0) next else content.text.indexOf(term, 0, ignoreCase = true)
+                            if (found >= 0) {
+                                jumpOffset = found
+                                searchMessage = "Match at character ${found + 1}."
+                            } else {
+                                searchMessage = "No match found in this book."
+                            }
+                        }
+                    }) { Text("Find next") }
+                    TextButton(onClick = { showSearch = false }) { Text("Done") }
+                }
             },
             dismissButton = { TextButton(onClick = { showSearch = false }) { Text("Close") } },
         )
