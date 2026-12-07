@@ -19,7 +19,8 @@ class BookRepository(context: Context) {
             val old = current.removeAt(existingIndex)
             current.add(book.copy(id = old.id, progress = old.progress,
                 bookmarked = old.bookmarked, bookmarkLocation = old.bookmarkLocation,
-                highlights = old.highlights, folderId = book.folderId ?: old.folderId))
+                highlights = old.highlights, folderId = book.folderId ?: old.folderId,
+                totalReadingSeconds = old.totalReadingSeconds))
         } else {
             current.add(book)
         }
@@ -50,6 +51,35 @@ class BookRepository(context: Context) {
         val folder = LibraryFolder(name = cleanName)
         saveFolders(loadFolders() + folder)
         return folder
+    }
+
+    fun addReadingTime(bookId: String, seconds: Long): List<LibraryBook> {
+        if (seconds <= 0L) return load()
+        val changed = load().map { book ->
+            if (book.id == bookId) book.copy(totalReadingSeconds = (book.totalReadingSeconds + seconds).coerceAtLeast(0L)) else book
+        }
+        save(changed)
+        return changed.sortedByDescending { it.lastOpened }
+    }
+
+    fun renameFolder(folderId: String, name: String): List<LibraryFolder> {
+        val cleanName = name.trim()
+        require(cleanName.isNotBlank()) { "Enter a folder name." }
+        require(loadFolders().none { it.id != folderId && it.name.equals(cleanName, ignoreCase = true) }) {
+            "A folder with this name already exists."
+        }
+        val changed = loadFolders().map { if (it.id == folderId) it.copy(name = cleanName) else it }
+        require(changed.any { it.id == folderId }) { "This folder no longer exists." }
+        saveFolders(changed)
+        return changed
+    }
+
+    fun deleteFolder(folderId: String): List<LibraryFolder> {
+        val remaining = loadFolders().filterNot { it.id == folderId }
+        val changedBooks = load().map { book -> if (book.folderId == folderId) book.copy(folderId = null) else book }
+        save(changedBooks)
+        saveFolders(remaining)
+        return remaining
     }
 
     fun moveBooks(bookIds: Set<String>, folderId: String?): List<LibraryBook> {
