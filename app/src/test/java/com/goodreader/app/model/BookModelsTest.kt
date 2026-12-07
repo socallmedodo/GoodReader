@@ -22,6 +22,7 @@ class BookModelsTest {
             highlights = listOf(HighlightRange(12, 24, 0xFFAABBCCL)),
             folderId = "folder-1",
             totalReadingSeconds = 9876L,
+            notes = listOf(BookNote(id = "note-1", start = 10, end = 20, quote = "quoted text", text = "My note", createdAt = 765432L)),
         )
 
         val decoded = ModelJson.decodeBooks(ModelJson.encodeBooks(listOf(original))).single()
@@ -37,6 +38,7 @@ class BookModelsTest {
         assertEquals(original.highlights, decoded.highlights)
         assertEquals(original.folderId, decoded.folderId)
         assertEquals(original.totalReadingSeconds, decoded.totalReadingSeconds)
+        assertEquals(original.notes, decoded.notes)
     }
 
     @Test
@@ -53,6 +55,7 @@ class BookModelsTest {
         val decoded = ModelJson.decodeBooks(legacy.toString()).single()
 
         assertEquals(0L, decoded.totalReadingSeconds)
+        assertTrue(decoded.notes.isEmpty())
         assertEquals("Legacy book", decoded.title)
     }
 
