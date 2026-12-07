@@ -791,7 +791,7 @@ private fun TextReader(
             (maxHeight - 100.dp).toPx().roundToInt().coerceAtLeast(220)
         }
         val pages = remember(
-            content.text, settings.fontSize, settings.lineSpacing, settings.fontFamily,
+            content.text, settings.fontSize, settings.lineSpacing, settings.fontFamily, settings.persianFontFamily,
             pageWidthPx, pageHeightPx, density.density,
         ) {
             paginateText(
