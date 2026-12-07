@@ -336,7 +336,6 @@ fun GoodReaderApp() {
                                 .onFailure { error -> snackbar.showSnackbar(error.message ?: "Could not prepare highlights.") }
                         }
                     },
-                    onBackup = { backupCreateLauncher.launch("GoodReader-backup.zip") },
                     snackbarHostState = snackbar,
                 )
             } else {
@@ -1710,6 +1709,7 @@ private fun TextReader(
             (initialProgress.coerceIn(0f, 1f) * (pages.size - 1).coerceAtLeast(0)).roundToInt()
         }
         val pagerState = rememberPagerState(initialPage = startPage) { pages.size.coerceAtLeast(1) }
+        var initialPageApplied by remember(content.text) { mutableStateOf(false) }
         val scrollState = rememberLazyListState()
         var fullTextView by remember(content.text, settings.fontSize, settings.lineSpacing, settings.fontFamily) {
             mutableStateOf<SelectableReaderTextView?>(null)
@@ -1718,8 +1718,14 @@ private fun TextReader(
         var selectedQuote by remember(content.text) { mutableStateOf("") }
         var clearSelection by remember(content.text) { mutableStateOf<(() -> Unit)?>(null) }
 
-        LaunchedEffect(pagerState.currentPage, pages.size, settings.mode) {
-            if (settings.mode == ReaderMode.PAGE && pages.isNotEmpty()) {
+        LaunchedEffect(pages.size, initialProgress) {
+            if (pages.isNotEmpty() && !initialPageApplied) {
+                pagerState.scrollToPage(startPage)
+                initialPageApplied = true
+            }
+        }
+        LaunchedEffect(pagerState.currentPage, pages.size, settings.mode, initialPageApplied) {
+            if (settings.mode == ReaderMode.PAGE && pages.isNotEmpty() && initialPageApplied) {
                 onProgress(pagerState.currentPage.toFloat() / (pages.size - 1).coerceAtLeast(1))
             }
         }
