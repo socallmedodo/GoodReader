@@ -20,6 +20,12 @@ import java.util.zip.ZipInputStream
  * PDF is deliberately handled by Android's PdfRenderer in the reader, not converted to text here.
  */
 object DocumentImporter {
+    val supportedFormats: Set<String> = setOf(
+        "pdf", "epub", "docx", "odt", "fb2", "txt", "md", "markdown",
+        "html", "htm", "xhtml", "rtf", "csv", "xml", "json", "yaml",
+        "yml", "ini", "log",
+    )
+
     suspend fun load(context: Context, uri: Uri, displayName: String): LoadedBook = withContext(Dispatchers.IO) {
         val extension = displayName.substringAfterLast('.', "txt").lowercase(Locale.ROOT)
         if (extension == "pdf") return@withContext LoadedBook(displayName.substringBeforeLast('.'), extension)
