@@ -132,7 +132,7 @@ fun renderQuoteStory(
 
 fun shareQuoteStory(context: Context, bitmap: Bitmap) {
     val values = ContentValues().apply {
-        put(MediaStore.Images.Media.DISPLAY_NAME, "GoodReader-quote-\${System.currentTimeMillis()}.png")
+        put(MediaStore.Images.Media.DISPLAY_NAME, "GoodReader-quote-${System.currentTimeMillis()}.png")
         put(MediaStore.Images.Media.MIME_TYPE, "image/png")
         if (Build.VERSION.SDK_INT >= 29) {
             put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/GoodReader")
