@@ -27,7 +27,7 @@ object BookCoverLoader {
         val cacheDirectory = File(context.cacheDir, "book-covers").apply { mkdirs() }
         val cacheFile = File(cacheDirectory, "$key.png")
         if (cacheFile.exists() && cacheFile.length() > 0) {
-            BitmapFactory.decodeFile(cacheFile.absolutePath)?.let { return it }
+            BitmapFactory.decodeFile(cacheFile.absolutePath)?.let { sourceFile.delete(); return it }
         }
 
         val sourceFile = File(cacheDirectory, "$key.source")
@@ -53,11 +53,12 @@ object BookCoverLoader {
             "docx" -> renderTextPreview(extractDocxText(sourceFile), title)
             "odt" -> renderTextPreview(extractZipText(sourceFile, "content.xml"), title)
             "html", "htm", "xhtml" -> renderTextPreview(readText(sourceFile), title)
-            "rtf" -> renderTextPreview(readText(sourceFile).replace(Regex("\\\\[a-zA-Z]+-?\\\\d* ?"), " ").replace(Regex("[{}]"), ""), title)
+            "rtf" -> renderTextPreview(readText(sourceFile).replace(Regex("\\\\[a-zA-Z]+-?\\d* ?"), " ").replace(Regex("[{}]"), ""), title)
             else -> renderTextPreview(readText(sourceFile), title)
         } ?: return null
 
         cacheFile.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        sourceFile.delete()
         bitmap
     }.getOrNull()
 
@@ -81,7 +82,7 @@ object BookCoverLoader {
     private fun renderEpubCoverOrFirstPage(file: File, title: String): Bitmap? {
         ZipFile(file).use { zip ->
             val container = zip.getEntry("META-INF/container.xml")?.let { zip.getInputStream(it).bufferedReader().use { r -> r.readText() } }.orEmpty()
-            val opfPath = Regex("full-path\\\\s*=\\\\s*[\\\"']([^\\\"']+)[\\\"']", RegexOption.IGNORE_CASE)
+            val opfPath = Regex("full-path\\s*=\\s*[\\\"']([^\\\"']+)[\\\"']", RegexOption.IGNORE_CASE)
                 .find(container)?.groupValues?.getOrNull(1)
             val opfEntry = opfPath?.let { zip.getEntry(it) }
                 ?: zip.entries().asSequence().firstOrNull { it.name.endsWith(".opf", true) }
@@ -89,16 +90,16 @@ object BookCoverLoader {
             val opfDirectory = opfPath?.substringBeforeLast('/', "").orEmpty()
 
             data class Item(val id: String, val href: String, val mediaType: String, val properties: String)
-            val items = Regex("<item\\\\b([^>]*)/?>", RegexOption.IGNORE_CASE).findAll(opf).mapNotNull { match ->
+            val items = Regex("<item\\b([^>]*)/?>", RegexOption.IGNORE_CASE).findAll(opf).mapNotNull { match ->
                 val attributes = match.groupValues[1]
                 val id = attribute(attributes, "id") ?: return@mapNotNull null
                 val href = attribute(attributes, "href") ?: return@mapNotNull null
                 Item(id, href, attribute(attributes, "media-type").orEmpty(), attribute(attributes, "properties").orEmpty())
             }.toList()
 
-            val legacyCoverId = Regex("<meta\\\\b[^>]*name=[\\\"']cover[\\\"'][^>]*content=[\\\"']([^\\\"']+)[\\\"']", RegexOption.IGNORE_CASE)
+            val legacyCoverId = Regex("<meta\\b[^>]*name=[\\\"']cover[\\\"'][^>]*content=[\\\"']([^\\\"']+)[\\\"']", RegexOption.IGNORE_CASE)
                 .find(opf)?.groupValues?.getOrNull(1)
-            val coverItem = items.firstOrNull { it.properties.split(Regex("\\\\s+")).contains("cover-image") }
+            val coverItem = items.firstOrNull { it.properties.split(Regex("\\s+")).contains("cover-image") }
                 ?: items.firstOrNull { it.id == legacyCoverId }
             val coverPath = coverItem?.let { resolvePath(opfDirectory, it.href) }
             val coverBytes = coverPath?.let { path ->
@@ -110,7 +111,7 @@ object BookCoverLoader {
                 decodeThumbnail(coverBytes)?.let { return it }
             }
 
-            val spineId = Regex("<itemref\\\\b([^>]*)/?>", RegexOption.IGNORE_CASE)
+            val spineId = Regex("<itemref\\b([^>]*)/?>", RegexOption.IGNORE_CASE)
                 .find(opf)?.let { attribute(it.groupValues[1], "idref") }
             val firstChapter = items.firstOrNull { it.id == spineId }
             val chapterPath = firstChapter?.let { resolvePath(opfDirectory, it.href) }
@@ -141,9 +142,9 @@ object BookCoverLoader {
         ZipFile(file).use { zip ->
             val entry = zip.getEntry("word/document.xml") ?: return@use ""
             val xml = zip.getInputStream(entry).bufferedReader().use { it.readText() }
-            Regex("<w:p\\\\b.*?</w:p>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+            Regex("<w:p\\b.*?</w:p>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
                 .findAll(xml).take(18).joinToString("\\n\\n") { paragraph ->
-                    Regex("<w:t\\\\b[^>]*>(.*?)</w:t>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+                    Regex("<w:t\\b[^>]*>(.*?)</w:t>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
                         .findAll(paragraph.value).joinToString("") { Html.fromHtml(it.groupValues[1], Html.FROM_HTML_MODE_LEGACY).toString() }
                 }
         }
@@ -185,7 +186,7 @@ object BookCoverLoader {
         canvas.restore()
 
         val plain = Html.fromHtml(raw.take(16_000), Html.FROM_HTML_MODE_LEGACY).toString()
-            .replace(Regex("[\\\\t ]+"), " ").trim()
+            .replace(Regex("[\\t ]+"), " ").trim()
         val body = plain.take(4200)
         val bodyPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = android.graphics.Color.rgb(70, 70, 65)
@@ -204,7 +205,7 @@ object BookCoverLoader {
     }
 
     private fun attribute(tag: String, name: String): String? =
-        Regex("(?:^|\\\\s)${Regex.escape(name)}\\\\s*=\\\\s*[\\\"']([^\\\"']*)[\\\"']", RegexOption.IGNORE_CASE)
+        Regex("(?:^|\\s)${Regex.escape(name)}\\s*=\\s*[\\\"']([^\\\"']*)[\\\"']", RegexOption.IGNORE_CASE)
             .find(tag)?.groupValues?.getOrNull(1)
 
     private fun resolvePath(base: String, href: String): String {
