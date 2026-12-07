@@ -799,6 +799,7 @@ private fun TextReader(
                 heightPx = pageHeightPx,
                 typeface = englishTypeface,
                 density = density.density,
+                isRtl = isRtl,
             )
         }
         val startPage = remember(pages.size) {
@@ -1010,6 +1011,7 @@ private fun paginateText(
     heightPx: Int,
     typeface: Typeface,
     density: Float,
+    isRtl: Boolean,
 ): List<TextPage> {
     if (text.isBlank()) return listOf(TextPage(0, 0, ""))
     val paint = TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
@@ -1023,9 +1025,10 @@ private fun paginateText(
         val windowEnd = (start + 9000).coerceAtMost(text.length)
         val layout = StaticLayout.Builder.obtain(text, start, windowEnd, paint, widthPx.coerceAtLeast(120))
             .setAlignment(Layout.Alignment.ALIGN_NORMAL)
-            .setTextDirection(TextDirectionHeuristics.FIRSTSTRONG_LTR)
+            .setTextDirection(if (isRtl) TextDirectionHeuristics.FIRSTSTRONG_RTL else TextDirectionHeuristics.FIRSTSTRONG_LTR)
             .setLineSpacing(0f, lineSpacing)
-            .setIncludePad(false)
+            .setIncludePad(true)
+            .setUseLineSpacingFromFallbacks(true)
             .setBreakStrategy(Layout.BREAK_STRATEGY_HIGH_QUALITY)
             .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NORMAL)
             .setJustificationMode(Layout.JUSTIFICATION_MODE_INTER_WORD)
@@ -1036,7 +1039,7 @@ private fun paginateText(
             if (lineBottom <= heightPx) lastFitLine = line else break
         }
         if (lastFitLine < 0) lastFitLine = 0
-        var end = start + layout.getLineEnd(lastFitLine)
+        var end = layout.getLineEnd(lastFitLine)
         if (end <= start) end = (start + 1).coerceAtMost(text.length)
         end = end.coerceAtMost(text.length)
         pages += TextPage(start, end, text.substring(start, end))
