@@ -33,6 +33,7 @@ object LibraryBackupManager {
         "goodreader_library",
         "goodreader_settings",
         "goodreader_ai_settings",
+        "goodreader_reading_stats",
     )
     private val fontNamePattern = Regex("^[A-Za-z0-9._-]{1,120}\\.(?i:ttf|otf)$")
 
