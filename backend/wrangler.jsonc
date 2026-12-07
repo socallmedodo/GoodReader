@@ -1,0 +1,20 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "goodreader-insight",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-07",
+  "workers_dev": true,
+  "observability": {
+    "enabled": true
+  },
+  "ratelimits": [
+    {
+      "name": "INSIGHT_LIMITER",
+      "namespace_id": "77260401",
+      "simple": {
+        "limit": 8,
+        "period": 60
+      }
+    }
+  ]
+}

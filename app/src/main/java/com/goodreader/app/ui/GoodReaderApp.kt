@@ -118,6 +118,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -156,7 +157,10 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
 import com.goodreader.app.data.BookRepository
+import com.goodreader.app.data.AiInsightClient
+import com.goodreader.app.data.AiInsightResponse
 import com.goodreader.app.data.DocumentImporter
 import com.goodreader.app.data.displayName
 import com.goodreader.app.model.LibraryBook
@@ -569,6 +573,61 @@ private fun ReaderScreen(
     val colors = readerColors(settings)
     val context = LocalContext.current
     val view = LocalView.current
+    var showAiSetup by remember { mutableStateOf(false) }
+    var showAiDialog by remember { mutableStateOf(false) }
+    var aiLoading by remember { mutableStateOf(false) }
+    var aiAnswer by remember { mutableStateOf<AiInsightResponse?>(null) }
+    var aiError by remember { mutableStateOf<String?>(null) }
+    var aiSelection by remember { mutableStateOf("") }
+    var aiContext by remember { mutableStateOf("") }
+    var aiEndpoint by remember {
+        mutableStateOf(context.getSharedPreferences("goodreader_ai_settings", Context.MODE_PRIVATE)
+            .getString("worker_url", "").orEmpty())
+    }
+    var aiEndpointDraft by remember { mutableStateOf(aiEndpoint) }
+    var aiSetupError by remember { mutableStateOf<String?>(null) }
+    val aiScope = rememberCoroutineScope()
+
+    fun beginAiRequest() {
+        val endpoint = aiEndpoint.trim().trimEnd('/')
+        if (endpoint.isBlank()) {
+            aiEndpointDraft = aiEndpoint
+            showAiSetup = true
+            return
+        }
+        showAiSetup = false
+        showAiDialog = true
+        aiLoading = true
+        aiAnswer = null
+        aiError = null
+        aiScope.launch {
+            try {
+                aiAnswer = AiInsightClient.ask(
+                    endpoint = endpoint,
+                    selectedText = aiSelection,
+                    bookTitle = book.title,
+                    nearbyContext = aiContext,
+                )
+            } catch (error: Exception) {
+                aiError = error.message ?: "Could not reach GoodReader Insight. Check your connection and server URL."
+            } finally {
+                aiLoading = false
+            }
+        }
+    }
+
+    fun askAi(selectedText: String, nearbyContext: String) {
+        aiSelection = selectedText.trim().take(700)
+        aiContext = nearbyContext.trim().take(1600)
+        aiError = null
+        if (aiEndpoint.isBlank()) {
+            aiEndpointDraft = ""
+            aiSetupError = null
+            showAiSetup = true
+        } else {
+            beginAiRequest()
+        }
+    }
     var fontPickerTarget by remember { mutableStateOf("english") }
     val fontPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) {
@@ -719,6 +778,7 @@ private fun ReaderScreen(
                         quoteDraft = quote
                         showQuoteDialog = true
                     },
+                    onAskAI = { selectedText, nearbyContext -> askAi(selectedText, nearbyContext) },
                     onLinkClick = { link ->
                         if (link.isFootnote) {
                             val start = link.targetOffset.coerceIn(0, content.text.length)
@@ -746,6 +806,134 @@ private fun ReaderScreen(
                     android.widget.Toast.makeText(context, error.message ?: "Could not share the quote image.", android.widget.Toast.LENGTH_LONG).show()
                 }
                 showQuoteDialog = false
+            },
+        )
+    }
+
+    if (showAiSetup) {
+        AlertDialog(
+            onDismissRequest = { showAiSetup = false },
+            title = { Text("Connect GoodReader Insight") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "Paste the HTTPS address of your GoodReader Cloudflare Worker. You only need to do this once.",
+                        fontSize = 13.sp,
+                        lineHeight = 19.sp,
+                        color = colors.foreground,
+                    )
+                    OutlinedTextField(
+                        value = aiEndpointDraft,
+                        onValueChange = { aiEndpointDraft = it; aiSetupError = null },
+                        singleLine = true,
+                        placeholder = { Text("https://goodreader-insight.your-account.workers.dev") },
+                        label = { Text("AI service URL") },
+                    )
+                    Text(
+                        "Your Gemini API key stays on the server. It is never stored in this app.",
+                        fontSize = 11.sp,
+                        lineHeight = 16.sp,
+                        color = colors.secondary,
+                    )
+                    aiSetupError?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp) }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val candidate = aiEndpointDraft.trim().trimEnd('/')
+                    val parsed = Uri.parse(candidate)
+                    if (parsed.scheme.equals("https", ignoreCase = true) && !parsed.host.isNullOrBlank()) {
+                        aiEndpoint = candidate
+                        context.getSharedPreferences("goodreader_ai_settings", Context.MODE_PRIVATE)
+                            .edit().putString("worker_url", candidate).apply()
+                        aiSetupError = null
+                        showAiSetup = false
+                        beginAiRequest()
+                    } else {
+                        aiSetupError = "Enter a valid HTTPS Worker address."
+                    }
+                }) { Text("Save & connect") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAiSetup = false }) { Text("Cancel") }
+            },
+        )
+    }
+
+    if (showAiDialog) {
+        AlertDialog(
+            onDismissRequest = { if (!aiLoading) showAiDialog = false },
+            title = {
+                Column {
+                    Text("GOODREADER INSIGHT", fontSize = 10.sp, letterSpacing = 1.6.sp, color = BrandAccent, fontWeight = FontWeight.Bold)
+                    Text("A little more context", fontSize = 19.sp, color = colors.foreground)
+                }
+            },
+            text = {
+                Column(
+                    Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        "“$aiSelection”",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.secondary,
+                    )
+                    when {
+                        aiLoading -> {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = BrandAccent)
+                                Text("Looking it up and preparing an explanation…", fontSize = 12.sp, color = colors.foreground)
+                            }
+                        }
+                        aiError != null -> {
+                            Text(aiError.orEmpty(), color = MaterialTheme.colorScheme.error, fontSize = 13.sp, lineHeight = 19.sp)
+                            TextButton(onClick = { beginAiRequest() }) { Text("Try again") }
+                        }
+                        aiAnswer != null -> {
+                            Text(aiAnswer!!.answer, fontSize = 14.sp, lineHeight = 22.sp, color = colors.foreground)
+                            if (aiAnswer!!.sources.isNotEmpty()) {
+                                Divider(color = colors.divider)
+                                Text("SOURCES", fontSize = 10.sp, letterSpacing = 1.2.sp, color = colors.secondary, fontWeight = FontWeight.Bold)
+                                aiAnswer!!.sources.take(5).forEach { source ->
+                                    Text(
+                                        source.title,
+                                        modifier = Modifier.fillMaxWidth().clickable {
+                                            runCatching {
+                                                val sourceUri = Uri.parse(source.url)
+                                                if (sourceUri.scheme == "https") {
+                                                    context.startActivity(Intent(Intent.ACTION_VIEW, sourceUri))
+                                                }
+                                            }
+                                        }.padding(vertical = 3.dp),
+                                        color = BrandAccent,
+                                        fontSize = 12.sp,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Text(
+                        "Only your selected phrase and a short nearby passage are sent for this explanation. The full book is not uploaded.",
+                        fontSize = 10.sp,
+                        lineHeight = 15.sp,
+                        color = colors.secondary,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showAiDialog = false }, enabled = !aiLoading) { Text("Done") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    if (!aiLoading) {
+                        showAiDialog = false
+                        aiEndpointDraft = aiEndpoint
+                        aiSetupError = null
+                        showAiSetup = true
+                    }
+                }, enabled = !aiLoading) { Text("Server settings") }
             },
         )
     }
@@ -1073,6 +1261,7 @@ private fun TextReader(
     links: List<BookLink>,
     onHighlight: (Int, Int, Long) -> Unit,
     onShareQuote: (String) -> Unit,
+    onAskAI: (String, String) -> Unit,
     onLinkClick: (BookLink) -> Unit,
 ) {
     val density = LocalDensity.current
@@ -1329,6 +1518,18 @@ private fun TextReader(
                         )
                     }
                     Box(Modifier.width(1.dp).height(24.dp).background(colors.divider))
+                    TextButton(onClick = {
+                        val excerptStart = (activeSelection.start - 280).coerceAtLeast(0)
+                        val excerptEnd = (activeSelection.end + 280).coerceAtMost(content.text.length)
+                        val excerpt = content.text.substring(excerptStart, excerptEnd)
+                        onAskAI(selectedQuote, excerpt)
+                        clearSelection?.invoke()
+                        selectedRange = null
+                        selectedQuote = ""
+                        clearSelection = null
+                    }) {
+                        Text("Ask AI", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    }
                     TextButton(onClick = { onShareQuote(selectedQuote) }) {
                         Text("Instagram", fontSize = 11.sp)
                     }
