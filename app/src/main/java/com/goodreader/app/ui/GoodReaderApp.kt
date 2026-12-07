@@ -316,6 +316,8 @@ fun GoodReaderApp() {
                     books = library,
                     folders = folders,
                     dailyStats = dailyReadingStats,
+                    readerSettings = settings,
+                    onReaderSettingsChange = { settings = it },
                     onGoalChange = { minutes -> dailyReadingStats = readingStatsRepository.setGoalMinutes(minutes) },
                     onImport = { documentPicker.launch(arrayOf("*/*")) },
                     onOpen = { book -> selectedBookId = book.id },
@@ -450,6 +452,8 @@ private fun LibraryScreen(
     books: List<LibraryBook>,
     folders: List<LibraryFolder>,
     dailyStats: DailyReadingStats,
+    readerSettings: ReaderSettings,
+    onReaderSettingsChange: (ReaderSettings) -> Unit,
     onGoalChange: (Int) -> Unit,
     onImport: () -> Unit,
     onOpen: (LibraryBook) -> Unit,
@@ -479,6 +483,8 @@ private fun LibraryScreen(
     var showDeleteFolderConfirm by remember { mutableStateOf(false) }
     var managedFolderName by remember { mutableStateOf("") }
     var showNotesArchive by remember { mutableStateOf(false) }
+    var showLibrarySettings by remember { mutableStateOf(false) }
+    var showAboutDialog by remember { mutableStateOf(false) }
     var showGoalDialog by remember { mutableStateOf(false) }
     var goalDraft by remember(dailyStats.goalMinutes) { mutableFloatStateOf(dailyStats.goalMinutes.toFloat()) }
 
@@ -543,6 +549,7 @@ private fun LibraryScreen(
                     }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                         Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            TextButton(onClick = { showLibrarySettings = true }) { Text("SETTINGS", fontSize = 9.sp, letterSpacing = 0.8.sp) }
                             TextButton(onClick = { showNotesArchive = true }) { Text("NOTES · ${noteEntries.size}", fontSize = 9.sp, letterSpacing = 0.8.sp) }
                             TextButton(onClick = onBackup) { Text("BACK UP", fontSize = 9.sp, letterSpacing = 0.8.sp) }
                             TextButton(onClick = onRestore) { Text("RESTORE", fontSize = 9.sp, letterSpacing = 0.8.sp) }
@@ -908,6 +915,84 @@ private fun LibraryScreen(
                 }) { Text("Delete folder", color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = { TextButton(onClick = { showDeleteFolderConfirm = false }) { Text("Cancel") } },
+        )
+    }
+
+    if (showLibrarySettings) {
+        AlertDialog(
+            onDismissRequest = { showLibrarySettings = false },
+            title = { Text("GoodReader settings") },
+            text = {
+                Column(
+                    Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    SettingLabel("Default reading mode")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = readerSettings.mode == ReaderMode.PAGE,
+                            onClick = { onReaderSettingsChange(readerSettings.copy(mode = ReaderMode.PAGE)) },
+                            label = { Text("Page") },
+                        )
+                        FilterChip(
+                            selected = readerSettings.mode == ReaderMode.SCROLL,
+                            onClick = { onReaderSettingsChange(readerSettings.copy(mode = ReaderMode.SCROLL)) },
+                            label = { Text("Scroll") },
+                        )
+                    }
+                    SettingLabel("Default page theme")
+                    Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                        PaletteChip("White", ReaderPalette.WHITE, readerSettings.palette) { onReaderSettingsChange(readerSettings.copy(palette = it)) }
+                        PaletteChip("Paper", ReaderPalette.PAPER, readerSettings.palette) { onReaderSettingsChange(readerSettings.copy(palette = it)) }
+                        PaletteChip("Sepia", ReaderPalette.SEPIA, readerSettings.palette) { onReaderSettingsChange(readerSettings.copy(palette = it)) }
+                        PaletteChip("Night", ReaderPalette.NIGHT, readerSettings.palette) { onReaderSettingsChange(readerSettings.copy(palette = it)) }
+                    }
+                    SettingLabel("Default text size · ${readerSettings.fontSize.roundToInt()}")
+                    Slider(
+                        value = readerSettings.fontSize,
+                        onValueChange = { onReaderSettingsChange(readerSettings.copy(fontSize = it)) },
+                        valueRange = 14f..36f,
+                    )
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text("Keep screen on while reading", fontSize = 13.sp, color = BrandInk)
+                        Switch(
+                            checked = readerSettings.keepScreenOn,
+                            onCheckedChange = { onReaderSettingsChange(readerSettings.copy(keepScreenOn = it)) },
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = { showLibrarySettings = false; showAboutDialog = true },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("About GoodReader") }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showLibrarySettings = false }) { Text("Done") } },
+            dismissButton = {
+                TextButton(onClick = {
+                    onReaderSettingsChange(ReaderSettings())
+                    showLibrarySettings = false
+                }) { Text("Reset reading defaults") }
+            },
+        )
+    }
+
+    if (showAboutDialog) {
+        AlertDialog(
+            onDismissRequest = { showAboutDialog = false },
+            title = { Text("GoodReader") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Version 1.1.0 · Android", fontSize = 12.sp, color = BrandAccent, fontWeight = FontWeight.SemiBold)
+                    Text("A focused, offline-first reading space for EPUB, PDF and text-based books.", fontSize = 13.sp, lineHeight = 19.sp)
+                    Text("GoodReader Insight sends only selected text, the book title and a short nearby passage for explanation. It does not upload the full book.", fontSize = 12.sp, lineHeight = 18.sp, color = Color(0xFF77766F))
+                    Text("Books and reading data are stored locally on this device. Use Back Up regularly to protect your library metadata and notes.", fontSize = 12.sp, lineHeight = 18.sp, color = Color(0xFF77766F))
+                }
+            },
+            confirmButton = { TextButton(onClick = { showAboutDialog = false }) { Text("Close") } },
         )
     }
 
