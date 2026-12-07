@@ -770,8 +770,21 @@ private fun TextReader(
                     colors = CardDefaults.cardColors(containerColor = colors.background),
                     elevation = CardDefaults.cardElevation(defaultElevation = 5.dp)) {
                     Column(Modifier.fillMaxSize().padding(horizontal = settings.pageMargin.dp, vertical = 28.dp)) {
-                        androidx.compose.foundation.text.selection.SelectionContainer {
-                            Text(pages.getOrNull(page)?.text.orEmpty(), style = textStyle, modifier = Modifier.fillMaxWidth())
+                        val currentPage = pages.getOrNull(page)
+                        androidx.compose.foundation.text.selection.SelectionContainer(
+                            selection = selection,
+                            onSelectionChange = { next ->
+                                selection = next
+                                if (next == null || currentPage == null) onSelection(-1, -1)
+                                else {
+                                    val a = minOf(next.start.offset, next.end.offset)
+                                    val b = maxOf(next.start.offset, next.end.offset)
+                                    onSelection(currentPage.start + a, currentPage.start + b)
+                                }
+                            },
+                        ) {
+                            Text(highlightedText(currentPage?.text.orEmpty(), highlights, currentPage?.start ?: 0),
+                                style = textStyle, modifier = Modifier.fillMaxWidth())
                         }
                     }
                 }
