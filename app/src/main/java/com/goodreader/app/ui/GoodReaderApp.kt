@@ -2090,3 +2090,162 @@ private fun Context.findActivity(): Activity? = when (this) {
     is ContextWrapper -> baseContext.findActivity()
     else -> null
 }
+
+private fun linkedText(
+    text: String,
+    highlights: List<HighlightRange>,
+    links: List<BookLink>,
+    baseOffset: Int,
+    persianFontFamily: FontFamily,
+): AnnotatedString = buildAnnotatedString {
+    append(text)
+    var runStart = -1
+    for (index in text.indices) {
+        val isArabic = Character.UnicodeScript.of(text[index].code) == Character.UnicodeScript.ARABIC
+        if (isArabic && runStart < 0) runStart = index
+        if (!isArabic && runStart >= 0) {
+            addStyle(SpanStyle(fontFamily = persianFontFamily), runStart, index)
+            runStart = -1
+        }
+    }
+    if (runStart >= 0) addStyle(SpanStyle(fontFamily = persianFontFamily), runStart, text.length)
+    highlights.forEach { range ->
+        val start = (range.start - baseOffset).coerceIn(0, text.length)
+        val end = (range.end - baseOffset).coerceIn(0, text.length)
+        if (end > start) addStyle(SpanStyle(background = Color(range.color.toInt())), start, end)
+    }
+    links.forEach { link ->
+        val start = (link.start - baseOffset).coerceIn(0, text.length)
+        val end = (link.end - baseOffset).coerceIn(0, text.length)
+        if (end > start && link.end > baseOffset && link.start < baseOffset + text.length) {
+            addStyle(SpanStyle(color = BrandAccent, textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline), start, end)
+            addStringAnnotation("book-link", "${link.targetOffset}:${link.isFootnote}", start, end)
+        }
+    }
+}
+private class SelectableReaderTextView(context: Context) : TextView(context) {
+    var selectionListener: ((Int, Int, String, () -> Unit) -> Unit)? = null
+
+    override fun onSelectionChanged(selStart: Int, selEnd: Int) {
+        super.onSelectionChanged(selStart, selEnd)
+        val start = minOf(selStart, selEnd)
+        val end = maxOf(selStart, selEnd)
+        if (start >= 0 && end > start && end <= text.length) {
+            val selected = text.subSequence(start, end).toString()
+            selectionListener?.invoke(start, end, selected) { clearTextSelection() }
+        } else {
+            selectionListener?.invoke(-1, -1, "") { clearTextSelection() }
+        }
+    }
+
+    fun clearTextSelection() {
+        (text as? Spannable)?.let { Selection.removeSelection(it) }
+        selectionListener?.invoke(-1, -1, "") { clearTextSelection() }
+    }
+}
+
+@Composable
+private fun SelectableReaderText(
+    annotatedText: AnnotatedString,
+    baseOffset: Int,
+    style: TextStyle,
+    englishTypeface: Typeface,
+    persianTypeface: Typeface,
+    isRtl: Boolean,
+    lineSpacing: Float,
+    modifier: Modifier,
+    onLinkClick: (BookLink) -> Unit,
+    onTextLayout: (SelectableReaderTextView) -> Unit,
+    onSelection: (Int, Int, String, () -> Unit) -> Unit,
+) {
+    AndroidView(
+        modifier = modifier,
+        factory = { context ->
+            SelectableReaderTextView(context).apply {
+                setTextIsSelectable(true)
+                movementMethod = LinkMovementMethod.getInstance()
+                setPadding(0, 0, 0, 0)
+                includeFontPadding = false
+                gravity = Gravity.TOP or Gravity.START
+            }
+        },
+        update = { textView ->
+            textView.selectionListener = { start, end, selected, clear ->
+                textView.post {
+                    if (start >= 0 && end > start) {
+                        onSelection(baseOffset + start, baseOffset + end, selected, clear)
+                    } else {
+                        onSelection(-1, -1, "", clear)
+                    }
+                }
+            }
+            textView.setTextColor(style.color.toArgb())
+            textView.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, style.fontSize.value)
+            val multiplier = (style.lineHeight.value / style.fontSize.value).takeIf { it.isFinite() && it > 0f } ?: lineSpacing
+            textView.setLineSpacing(0f, multiplier)
+            textView.typeface = englishTypeface
+            textView.textDirection = if (isRtl) View.TEXT_DIRECTION_FIRST_STRONG_RTL else View.TEXT_DIRECTION_FIRST_STRONG_LTR
+            textView.textAlignment = View.TEXT_ALIGNMENT_TEXT_START
+            textView.breakStrategy = Layout.BREAK_STRATEGY_HIGH_QUALITY
+            textView.hyphenationFrequency = Layout.HYPHENATION_FREQUENCY_NORMAL
+            textView.justificationMode = if (style.textAlign == TextAlign.Justify) {
+                Layout.JUSTIFICATION_MODE_INTER_WORD
+            } else {
+                Layout.JUSTIFICATION_MODE_NONE
+            }
+            textView.setLinkTextColor(BrandAccent.toArgb())
+
+            val renderKey = listOf(
+                annotatedText.hashCode(),
+                style.fontSize,
+                style.lineHeight,
+                style.color,
+                englishTypeface.hashCode(),
+                persianTypeface.hashCode(),
+            ).joinToString("|")
+            if (textView.tag != renderKey) {
+                val styled = SpannableString(annotatedText.text)
+                annotatedText.spanStyles.forEach { range ->
+                    val spanStart = range.start.coerceIn(0, styled.length)
+                    val spanEnd = range.end.coerceIn(0, styled.length)
+                    if (spanEnd > spanStart) {
+                        val spanStyle = range.item
+                        if (spanStyle.background != null && spanStyle.background != Color.Unspecified) {
+                            styled.setSpan(BackgroundColorSpan(spanStyle.background.toArgb()), spanStart, spanEnd, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+                        }
+                        if (spanStyle.color != Color.Unspecified) {
+                            styled.setSpan(ForegroundColorSpan(spanStyle.color.toArgb()), spanStart, spanEnd, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+                        }
+                        if (spanStyle.fontFamily != null) {
+                            styled.setSpan(ReaderTypefaceSpan(persianTypeface), spanStart, spanEnd, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+                        }
+                        if (spanStyle.textDecoration?.contains(androidx.compose.ui.text.style.TextDecoration.Underline) == true) {
+                            styled.setSpan(UnderlineSpan(), spanStart, spanEnd, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+                        }
+                    }
+                }
+                annotatedText.getStringAnnotations("book-link", 0, annotatedText.length).forEach { annotation ->
+                    val parts = annotation.item.split(":")
+                    val target = parts.getOrNull(0)?.toIntOrNull() ?: return@forEach
+                    val footnote = parts.getOrNull(1).toBoolean()
+                    val linkStart = annotation.start.coerceIn(0, styled.length)
+                    val linkEnd = annotation.end.coerceIn(0, styled.length)
+                    if (linkEnd > linkStart) {
+                        styled.setSpan(ForegroundColorSpan(BrandAccent.toArgb()), linkStart, linkEnd, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+                        styled.setSpan(UnderlineSpan(), linkStart, linkEnd, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+                        styled.setSpan(object : ClickableSpan() {
+                            override fun onClick(widget: View) {
+                                onLinkClick(BookLink(linkStart, linkEnd, target, footnote))
+                            }
+                        }, linkStart, linkEnd, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    }
+                }
+                textView.setText(styled, TextView.BufferType.SPANNABLE)
+                textView.tag = renderKey
+            }
+            textView.post {
+                if (textView.isAttachedToWindow) onTextLayout(textView)
+            }
+        },
+    )
+}
