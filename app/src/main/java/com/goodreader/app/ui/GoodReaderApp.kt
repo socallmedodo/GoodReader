@@ -194,6 +194,7 @@ fun GoodReaderApp() {
     var loadedBook by remember { mutableStateOf<LoadedBook?>(null) }
     var loading by remember { mutableStateOf(false) }
     val snackbar = remember { SnackbarHostState() }
+    val libraryScope = rememberCoroutineScope()
     val activeBook = library.firstOrNull { it.id == selectedBookId }
 
     LaunchedEffect(settings) { saveSettings(context, settings) }
@@ -211,8 +212,11 @@ fun GoodReaderApp() {
         }
     }
 
-    fun addFolderBooks(treeUri: Uri) {
-        val found = scanSupportedDocuments(context, DocumentFile.fromTreeUri(context, treeUri))
+    suspend fun addFolderBooks(treeUri: Uri) {
+        // SAF directory traversal can be slow on large folders. Never run it on the UI thread.
+        val found = withContext(Dispatchers.IO) {
+            scanSupportedDocuments(context, DocumentFile.fromTreeUri(context, treeUri))
+        }
         var updated = library
         found.forEach { updated = repository.addOrTouch(it) }
         library = updated
@@ -232,15 +236,17 @@ fun GoodReaderApp() {
 
     val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { treeUri: Uri? ->
         if (treeUri != null) {
-            runCatching {
-                context.contentResolver.takePersistableUriPermission(
-                    treeUri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
-                )
-                context.getSharedPreferences("goodreader_library", Context.MODE_PRIVATE)
-                    .edit().putString("library_folder_uri", treeUri.toString()).apply()
-                addFolderBooks(treeUri)
-            }.onFailure { error ->
-                android.widget.Toast.makeText(context, error.message ?: "Could not access this folder.", android.widget.Toast.LENGTH_LONG).show()
+            libraryScope.launch {
+                runCatching {
+                    context.contentResolver.takePersistableUriPermission(
+                        treeUri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    )
+                    context.getSharedPreferences("goodreader_library", Context.MODE_PRIVATE)
+                        .edit().putString("library_folder_uri", treeUri.toString()).apply()
+                    addFolderBooks(treeUri)
+                }.onFailure { error ->
+                    android.widget.Toast.makeText(context, error.message ?: "Could not access this folder.", android.widget.Toast.LENGTH_LONG).show()
+                }
             }
         }
     }
