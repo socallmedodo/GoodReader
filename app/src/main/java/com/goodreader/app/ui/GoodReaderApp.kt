@@ -416,7 +416,7 @@ fun GoodReaderApp() {
                 onDismissRequest = { showRestoreConfirmation = false; pendingRestoreUri = null },
                 title = { Text("Restore GoodReader backup?") },
                 text = {
-                    Text("This replaces the current library and reading settings. The backup contains book details, progress, highlights, folders and custom fonts, but not the original book files. On another device, you may need to import the books again.")
+                    Text("This replaces the current library and reading settings. The backup contains book details, notes, highlights, folders, reading goals and custom fonts, but not the original book files. On another device, you may need to import the books again.")
                 },
                 confirmButton = {
                     TextButton(onClick = {
