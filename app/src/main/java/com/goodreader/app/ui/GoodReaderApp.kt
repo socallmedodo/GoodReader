@@ -83,6 +83,7 @@ import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.FormatQuote
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -321,6 +322,9 @@ fun GoodReaderApp() {
                     onGoalChange = { minutes -> dailyReadingStats = readingStatsRepository.setGoalMinutes(minutes) },
                     onImport = { documentPicker.launch(arrayOf("*/*")) },
                     onOpen = { book -> selectedBookId = book.id },
+                    onUpdateBook = { bookId, title, author ->
+                        library = repository.update(bookId) { it.copy(title = title, author = author) }
+                    },
                     onCreateFolder = { name, selectedIds ->
                         val folder = repository.createFolder(name)
                         folders = repository.loadFolders()
@@ -457,6 +461,7 @@ private fun LibraryScreen(
     onGoalChange: (Int) -> Unit,
     onImport: () -> Unit,
     onOpen: (LibraryBook) -> Unit,
+    onUpdateBook: (String, String, String) -> Unit,
     onCreateFolder: (String, Set<String>) -> String,
     onMoveBooks: (Set<String>, String?) -> Unit,
     onDeleteBooks: (Set<String>) -> Unit,
@@ -483,6 +488,9 @@ private fun LibraryScreen(
     var showDeleteFolderConfirm by remember { mutableStateOf(false) }
     var managedFolderName by remember { mutableStateOf("") }
     var showNotesArchive by remember { mutableStateOf(false) }
+    var editingBook by remember { mutableStateOf<LibraryBook?>(null) }
+    var editTitle by remember { mutableStateOf("") }
+    var editAuthor by remember { mutableStateOf("") }
     var showLibrarySettings by remember { mutableStateOf(false) }
     var showAboutDialog by remember { mutableStateOf(false) }
     var showGoalDialog by remember { mutableStateOf(false) }
@@ -494,11 +502,14 @@ private fun LibraryScreen(
         when (sortBy) {
             "title" -> LibrarySortOrder.TITLE
             "progress" -> LibrarySortOrder.PROGRESS
+            "author" -> LibrarySortOrder.AUTHOR
             else -> LibrarySortOrder.RECENT
         },
     )
     val filtered = sortedFolderBooks.filter {
-        it.title.contains(query, ignoreCase = true) || it.format.contains(query, ignoreCase = true)
+        it.title.contains(query, ignoreCase = true) ||
+            it.author.contains(query, ignoreCase = true) ||
+            it.format.contains(query, ignoreCase = true)
     }
     val recentBook = folderBooks.maxByOrNull { it.lastOpened }
     val noteEntries = books.flatMap { book -> book.notes.map { note -> book to note } }
@@ -668,6 +679,7 @@ private fun LibraryScreen(
                     FilterChip(selected = sortBy == "recent", onClick = { sortBy = "recent" }, label = { Text("Recently read") })
                     FilterChip(selected = sortBy == "title", onClick = { sortBy = "title" }, label = { Text("Title A–Z") })
                     FilterChip(selected = sortBy == "progress", onClick = { sortBy = "progress" }, label = { Text("Progress") })
+                    FilterChip(selected = sortBy == "author", onClick = { sortBy = "author" }, label = { Text("Author A–Z") })
                 }
             }
 
@@ -778,10 +790,53 @@ private fun LibraryScreen(
                             selectionMode = true
                             selectedBookIds = selectedBookIds + book.id
                         },
+                        onEdit = {
+                            editingBook = book
+                            editTitle = book.title
+                            editAuthor = book.author
+                        },
                     )
                 }
             }
         }
+    }
+
+    if (editingBook != null) {
+        AlertDialog(
+            onDismissRequest = { editingBook = null },
+            title = { Text("Edit book details") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = editTitle,
+                        onValueChange = { editTitle = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        label = { Text("Book title") },
+                    )
+                    OutlinedTextField(
+                        value = editAuthor,
+                        onValueChange = { editAuthor = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        label = { Text("Author") },
+                        placeholder = { Text("Add an author name") },
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        editingBook?.let { book ->
+                            onUpdateBook(book.id, editTitle.trim(), editAuthor.trim())
+                        }
+                        editingBook = null
+                    },
+                    enabled = editTitle.trim().isNotEmpty(),
+                ) { Text("Save") }
+            },
+            dismissButton = { TextButton(onClick = { editingBook = null }) { Text("Cancel") } },
+        )
     }
 
     if (showCreateFolder) {
@@ -1096,6 +1151,7 @@ private fun BookRow(
     selectionMode: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
+    onEdit: () -> Unit,
 ) {
     Card(
         Modifier.fillMaxWidth().combinedClickable(onClick = onClick, onLongClick = onLongClick),
@@ -1114,6 +1170,10 @@ private fun BookRow(
             Spacer(Modifier.width(13.dp))
             Column(Modifier.weight(1f)) {
                 Text(book.title, fontSize = 15.sp, maxLines = 2, fontWeight = FontWeight.SemiBold, color = BrandInk)
+                if (book.author.isNotBlank()) {
+                    Spacer(Modifier.height(3.dp))
+                    Text(book.author, fontSize = 11.sp, maxLines = 1, color = Color(0xFF77766F))
+                }
                 Spacer(Modifier.height(4.dp))
                 Text(book.format.uppercase(), fontSize = 10.sp, letterSpacing = 1.2.sp, color = Color(0xFF8A837A))
                 Spacer(Modifier.height(9.dp))
@@ -1123,6 +1183,11 @@ private fun BookRow(
                     }
                     Spacer(Modifier.width(8.dp))
                     Text("${(book.progress * 100).roundToInt()}%", fontSize = 10.sp, color = Color(0xFF8A837A))
+                }
+            }
+            if (!selectionMode) {
+                IconButton(onClick = onEdit) {
+                    Icon(Icons.Default.Edit, contentDescription = "Edit book details", tint = Color(0xFF8A837A), modifier = Modifier.size(18.dp))
                 }
             }
         }
