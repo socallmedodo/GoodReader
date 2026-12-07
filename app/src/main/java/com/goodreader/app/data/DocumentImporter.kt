@@ -91,7 +91,7 @@ object DocumentImporter {
         }.orEmpty()
         val tocTitles = navTitles + ncxTitles
         val fallbackFiles = if (ordered.isEmpty()) entries.keys.filter { it.endsWith(".xhtml", true) || it.endsWith(".html", true) }
-            .sorted().map { ManifestItem(it.removePrefix("$opfDirectory/"), "application/xhtml+xml") } else ordered
+            .sorted().map { ManifestItem(it.removePrefix("$opfDirectory/"), "application/xhtml+xml", "") } else ordered
 
         val parsed = mutableListOf<ParsedChapter>()
         fallbackFiles.forEachIndexed { index, item ->
@@ -172,7 +172,7 @@ object DocumentImporter {
     private fun cleanChapterTitle(raw: String, index: Int): String {
         val cleaned = stripTagsAndDecode(raw)
             .replace(Regex("(?i)^\\s*(?:ch|chapter)[-_ ]?\\d+\\.xhtml\\s*"), "")
-            .trim(' ', '\\t', '\\r', '\\n', '-', '—', ':', '.')
+            .trim(' ', '\t', '\r', '\n', '-', '—', ':', '.')
         return cleaned.ifBlank { "Chapter $index" }
     }
 
