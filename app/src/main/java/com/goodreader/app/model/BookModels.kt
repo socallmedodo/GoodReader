@@ -18,6 +18,7 @@ data class LibraryBook(
     val folderId: String? = null,
     val totalReadingSeconds: Long = 0L,
     val notes: List<BookNote> = emptyList(),
+    val author: String = "",
 )
 
 /** A user-created folder in the local library. */
@@ -84,6 +85,7 @@ object ModelJson {
                 put("id", book.id)
                 put("uri", book.uri)
                 put("title", book.title)
+                put("author", book.author)
                 put("format", book.format)
                 put("lastOpened", book.lastOpened)
                 put("progress", book.progress.toDouble())
@@ -124,6 +126,7 @@ object ModelJson {
                             id = item.optString("id", UUID.randomUUID().toString()),
                             uri = item.getString("uri"),
                             title = item.optString("title", "بدون عنوان"),
+                            author = item.optString("author", "").trim(),
                             format = item.optString("format", "txt"),
                             lastOpened = item.optLong("lastOpened", 0L),
                             progress = item.optDouble("progress", 0.0).toFloat().coerceIn(0f, 1f),
