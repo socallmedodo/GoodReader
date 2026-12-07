@@ -3,6 +3,7 @@ package com.goodreader.app.ui
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Typeface
 import android.graphics.pdf.PdfRenderer
@@ -34,6 +35,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.text.selection.Selection
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
@@ -122,6 +127,7 @@ import com.goodreader.app.data.BookRepository
 import com.goodreader.app.data.DocumentImporter
 import com.goodreader.app.data.displayName
 import com.goodreader.app.model.LibraryBook
+import com.goodreader.app.model.HighlightRange
 import com.goodreader.app.model.LoadedBook
 import com.goodreader.app.model.ReaderMode
 import com.goodreader.app.model.ReaderPalette
@@ -243,6 +249,12 @@ fun GoodReaderApp() {
                     onBookmark = { location ->
                         library = repository.update(activeBook.id) {
                             it.copy(bookmarked = !it.bookmarked, bookmarkLocation = location)
+                        }
+                    },
+                    onHighlight = { start, end ->
+                        library = repository.update(activeBook.id) { current ->
+                            val range = HighlightRange(start, end)
+                            if (range in current.highlights) current else current.copy(highlights = current.highlights + range)
                         }
                     },
                     snackbarHostState = snackbar,
@@ -420,6 +432,7 @@ private fun ReaderScreen(
     onBack: () -> Unit,
     onProgress: (Float) -> Unit,
     onBookmark: (Float) -> Unit,
+    onHighlight: (Int, Int) -> Unit,
     snackbarHostState: SnackbarHostState,
 ) {
     var showSettings by remember { mutableStateOf(false) }
@@ -430,6 +443,7 @@ private fun ReaderScreen(
     var currentProgress by remember(book.id) { mutableFloatStateOf(book.progress) }
     var seekProgress by remember(book.id) { mutableFloatStateOf(book.progress) }
     var seekVersion by remember(book.id) { mutableIntStateOf(0) }
+    var selectedRange by remember(book.id) { mutableStateOf<Pair<Int, Int>?>(null) }
     val colors = readerColors(settings)
     val context = LocalContext.current
     val view = LocalView.current
@@ -566,7 +580,32 @@ private fun ReaderScreen(
                     seekProgress = seekProgress,
                     seekVersion = seekVersion,
                     onProgress = { currentProgress = it; onProgress(it) },
+                    highlights = book.highlights,
+                    onSelection = { start, end -> selectedRange = if (start >= 0 && end > start) start to end else null },
                 )
+            }
+            selectedRange?.let { range ->
+                val quote = content?.text?.substring(range.first.coerceIn(0, content.text.length), range.second.coerceIn(0, content.text.length)).orEmpty()
+                if (quote.isNotBlank()) {
+                    Surface(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(12.dp),
+                        shape = RoundedCornerShape(18.dp), color = BrandInk, shadowElevation = 9.dp) {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("TEXT SELECTED", color = Color(0xFFD4B78D), fontSize = 10.sp, letterSpacing = 1.sp)
+                            TextButton(onClick = {
+                                onHighlight(range.first, range.second)
+                                selectedRange = null
+                            }) { Text("Highlight", color = Color.White) }
+                            TextButton(onClick = {
+                                val send = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_TEXT, "“$quote”\n\n— ${book.title}")
+                                }
+                                context.startActivity(Intent.createChooser(send, "Share quote"))
+                            }) { Text("Share quote", color = Color(0xFFD4B78D)) }
+                        }
+                    }
+                }
             }
         }
     }
@@ -632,8 +671,11 @@ private fun TextReader(
     seekProgress: Float,
     seekVersion: Int,
     onProgress: (Float) -> Unit,
+    highlights: List<HighlightRange>,
+    onSelection: (Int, Int) -> Unit,
 ) {
     val configuration = LocalConfiguration.current
+    var selection by remember(content.text) { mutableStateOf<Selection?>(null) }
     val pages = remember(content.text, settings.fontSize, settings.pageMargin, configuration.screenWidthDp, configuration.screenHeightDp) {
         paginateText(content.text, settings.fontSize, settings.pageMargin, configuration.screenWidthDp, configuration.screenHeightDp)
     }
@@ -746,8 +788,15 @@ private fun TextReader(
             start = settings.pageMargin.dp, end = settings.pageMargin.dp, top = 30.dp, bottom = 36.dp,
         )) {
             item {
-                androidx.compose.foundation.text.selection.SelectionContainer {
-                    Text(content.text, style = textStyle, modifier = Modifier.fillMaxWidth())
+                androidx.compose.foundation.text.selection.SelectionContainer(
+                    selection = selection,
+                    onSelectionChange = { next ->
+                        selection = next
+                        if (next == null) onSelection(-1, -1)
+                        else onSelection(minOf(next.start.offset, next.end.offset), maxOf(next.start.offset, next.end.offset))
+                    },
+                ) {
+                    Text(highlightedText(content.text, highlights, 0), style = textStyle, modifier = Modifier.fillMaxWidth())
                 }
             }
         }
@@ -771,7 +820,12 @@ private fun paginateText(text: String, fontSize: Float, margin: Float, widthDp: 
             val breakAt = text.lastIndexOfAny(charArrayOf(' ', '\n', '\t'), end)
             if (breakAt > start + target / 2) end = breakAt + 1
         }
-        result += TextPage(start, end, text.substring(start, end).trim())
+        val raw = text.substring(start, end)
+        val leading = raw.indexOfFirst { !it.isWhitespace() }.let { if (it < 0) 0 else it }
+        val trailing = raw.indexOfLast { !it.isWhitespace() } + 1
+        val actualStart = start + leading
+        val actualEnd = (start + trailing).coerceAtLeast(actualStart)
+        result += TextPage(actualStart, actualEnd, text.substring(actualStart, actualEnd))
         start = end
         while (start < text.length && text[start].isWhitespace()) start++
     }
@@ -1077,3 +1131,14 @@ private fun scanSupportedDocuments(context: Context, root: DocumentFile?): List<
     }
     return results
 }
+
+
+private fun highlightedText(text: String, highlights: List<HighlightRange>, baseOffset: Int): AnnotatedString =
+    buildAnnotatedString {
+        append(text)
+        highlights.forEach { range ->
+            val start = (range.start - baseOffset).coerceIn(0, text.length)
+            val end = (range.end - baseOffset).coerceIn(0, text.length)
+            if (end > start) addStyle(SpanStyle(background = Color(0xFFFFE6A3)), start, end)
+        }
+    }
