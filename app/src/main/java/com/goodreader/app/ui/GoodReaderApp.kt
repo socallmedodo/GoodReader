@@ -32,6 +32,9 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -383,6 +386,7 @@ fun GoodReaderApp() {
                                 .onSuccess { result ->
                                     library = repository.load()
                                     folders = repository.loadFolders()
+                                    settings = loadSettings(context)
                                     selectedBookId = null
                                     snackbar.showSnackbar("Backup restored · ${result.books} books · ${result.folders} folders")
                                 }
@@ -939,7 +943,23 @@ private fun ReaderScreen(
     val colors = readerColors(settings)
     val context = LocalContext.current
     val view = LocalView.current
-    LaunchedEffect(book.id) {
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var isReadingForeground by remember(book.id) {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
+    }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> isReadingForeground = true
+                Lifecycle.Event.ON_STOP -> isReadingForeground = false
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    LaunchedEffect(book.id, isReadingForeground) {
+        if (!isReadingForeground) return@LaunchedEffect
         var lastCommit = SystemClock.elapsedRealtime()
         try {
             while (true) {
