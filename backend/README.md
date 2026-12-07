@@ -10,7 +10,7 @@ This folder contains the Cloudflare Worker for GoodReader's Ask AI feature. It u
 4. Ensure **Workers AI** is enabled for the account. The Worker uses the `AI` binding declared in `wrangler.jsonc`; do not create or paste an API key.
 5. Deploy the Worker.
 6. Its public address will look like `https://goodreader-insight.<your-workers-subdomain>.workers.dev`.
-7. In GoodReader, tap **Ask AI** on selected text and paste that HTTPS address when the app asks for the service URL.
+7. The Android app is preconfigured with the project's deployed Worker URL. Users normally do not need to enter or change the address. If you deploy a different Worker hostname, update the app's `DEFAULT_AI_WORKER_URL` or use the optional server settings.
 
 ## Model
 
@@ -18,7 +18,7 @@ The Worker uses `@cf/google/gemma-4-26b-a4b-it` through the native Workers AI bi
 
 ## What is sent
 
-GoodReader sends only the selected text (maximum 700 characters), the book title, and up to 1,600 characters from around the selection. It does not upload the book. The Worker does not store prompts or answers and responds with `cache-control: no-store`.
+GoodReader sends only the selected text (maximum 700 characters), the book title, and up to 1,600 characters from around the selection. It does not upload the book. The Worker does not intentionally log or store prompts or answers and responds with `cache-control: no-store`. The selected passage is transmitted to Cloudflare Workers AI for inference.
 
 ## Web search and citations
 
@@ -41,4 +41,4 @@ No provider API key is embedded in the Android app or stored in this repository.
 Cloudflare Workers Builds should use the `feature/premium-reader-v2` production branch and `/backend` as the root directory.
 
 
-App integration: the Android client is preconfigured to use the deployed GoodReader Insight Worker endpoint.
+App integration: the Android client is preconfigured to use `https://goodreader-insight.dz-dadmehr.workers.dev`. The app sends only the selected passage, a short nearby context and the book title.
