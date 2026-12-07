@@ -68,7 +68,7 @@ object LibraryBackupManager {
                 require(length in 1..MAX_FONT_BYTES) { "A custom font is larger than the backup limit." }
                 fontBytes += length
                 require(fontBytes <= MAX_BACKUP_BYTES) { "Custom fonts exceed the backup size limit." }
-                writeEntry(zip, "fonts/\${file.name}", file.readBytes())
+                writeEntry(zip, "fonts/" + file.name, file.readBytes())
             }
         }
         summary.copy(fonts = fontFiles.size)
@@ -210,7 +210,7 @@ object LibraryBackupManager {
             if (!value.startsWith("custom:")) return@forEach
             val fileName = value.substringAfterLast('/').substringAfterLast('\\')
             val restored = fileName in restoredFonts
-            val newValue = if (restored) "custom:\${java.io.File(directory, fileName).absolutePath}"
+            val newValue = if (restored) "custom:" + java.io.File(directory, fileName).absolutePath
                 else if (key == "fontFamily") "serif" else "naskh"
             item.put("value", newValue)
         }
