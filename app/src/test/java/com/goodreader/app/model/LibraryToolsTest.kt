@@ -8,12 +8,14 @@ class LibraryToolsTest {
         title: String,
         lastOpened: Long,
         progress: Float,
+        author: String = "",
     ) = LibraryBook(
         uri = "content://test/$title",
         title = title,
         format = "epub",
         lastOpened = lastOpened,
         progress = progress,
+        author = author,
     )
 
     @Test
@@ -40,6 +42,20 @@ class LibraryToolsTest {
     fun titleSortIsCaseInsensitive() {
         val books = listOf(book("zebra", 30L, 0.2f), book("Apple", 20L, 0.3f), book("banana", 10L, 0.1f))
         assertEquals(listOf("Apple", "banana", "zebra"), sortLibraryBooks(books, LibrarySortOrder.TITLE).map { it.title })
+    }
+
+    @Test
+    fun authorSortIsCaseInsensitiveAndPlacesUnknownAuthorsLast() {
+        val books = listOf(
+            book("Book C", 10L, 0.1f, "virginia woolf"),
+            book("Book B", 20L, 0.2f, "Albert Camus"),
+            book("Book A", 30L, 0.3f, "Albert Camus"),
+            book("Book D", 40L, 0.4f),
+        )
+        assertEquals(
+            listOf("Book A", "Book B", "Book C", "Book D"),
+            sortLibraryBooks(books, LibrarySortOrder.AUTHOR).map { it.title },
+        )
     }
 
     @Test
