@@ -12,25 +12,18 @@ import androidx.documentfile.provider.DocumentFile
 import android.os.ParcelFileDescriptor
 import android.text.Layout
 import android.text.Spannable
-import android.text.Selection
-import android.text.style.BackgroundColorSpan
-import android.text.style.ClickableSpan
-import android.text.style.ForegroundColorSpan
-import android.text.style.UnderlineSpan
-import android.text.method.LinkMovementMethod
-import android.text.Spannable
 import android.text.SpannableString
 import android.text.Selection
-import android.text.method.LinkMovementMethod
-import android.text.style.BackgroundColorSpan
-import android.text.style.ClickableSpan
-import android.text.style.ForegroundColorSpan
-import android.text.style.UnderlineSpan
 import android.text.Spanned
-import android.text.style.MetricAffectingSpan
 import android.text.StaticLayout
 import android.text.TextDirectionHeuristics
 import android.text.TextPaint
+import android.text.method.LinkMovementMethod
+import android.text.style.BackgroundColorSpan
+import android.text.style.ClickableSpan
+import android.text.style.ForegroundColorSpan
+import android.text.style.MetricAffectingSpan
+import android.text.style.UnderlineSpan
 import android.view.WindowManager
 import android.view.Gravity
 import android.view.View
@@ -892,7 +885,7 @@ private fun QuoteEditorDialog(
                     Image(
                         bitmap = preview.asImageBitmap(),
                         contentDescription = "Instagram story preview",
-                        modifier = Modifier.fillMaxHeight().aspectRatio(9f / 16f).clip(RoundedCornerShape(14.dp)),
+                        modifier = Modifier.height(292.dp).aspectRatio(9f / 16f).clip(RoundedCornerShape(14.dp)),
                         contentScale = ContentScale.FillBounds,
                     )
                     val overlayModifier = if (highlighterEnabled) {
@@ -902,7 +895,7 @@ private fun QuoteEditorDialog(
                                     activeStroke = QuoteHighlightStroke(
                                         color = brushColor,
                                         width = brushWidth,
-                                        points = listOf(point.x / size.width, point.y / size.height).let { listOf(it) },
+                                        points = listOf(point.x / size.width to point.y / size.height),
                                     )
                                 },
                                 onDrag = { change, _ ->
@@ -923,7 +916,7 @@ private fun QuoteEditorDialog(
                             )
                         }
                     } else Modifier
-                    Box(Modifier.fillMaxHeight().aspectRatio(9f / 16f).then(overlayModifier)) {
+                    Box(Modifier.height(292.dp).aspectRatio(9f / 16f).then(overlayModifier)) {
                         Canvas(Modifier.fillMaxSize()) {
                             (strokes.toList() + listOfNotNull(activeStroke)).forEach { stroke ->
                                 val points = stroke.points
