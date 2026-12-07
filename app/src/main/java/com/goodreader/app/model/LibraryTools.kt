@@ -2,7 +2,7 @@ package com.goodreader.app.model
 
 import java.util.Locale
 
-enum class LibrarySortOrder { RECENT, TITLE, PROGRESS }
+enum class LibrarySortOrder { RECENT, TITLE, AUTHOR, PROGRESS }
 
 fun sortLibraryBooks(books: List<LibraryBook>, order: LibrarySortOrder): List<LibraryBook> {
     return when (order) {
@@ -13,6 +13,11 @@ fun sortLibraryBooks(books: List<LibraryBook>, order: LibrarySortOrder): List<Li
         LibrarySortOrder.TITLE -> books.sortedWith(
             compareBy<LibraryBook> { it.title.trim().lowercase(Locale.ROOT) }
                 .thenByDescending { it.lastOpened },
+        )
+        LibrarySortOrder.AUTHOR -> books.sortedWith(
+            compareBy<LibraryBook> { it.author.isBlank() }
+                .thenBy { it.author.trim().lowercase(Locale.ROOT) }
+                .thenBy { it.title.trim().lowercase(Locale.ROOT) },
         )
         LibrarySortOrder.PROGRESS -> books.sortedWith(
             compareByDescending<LibraryBook> {
