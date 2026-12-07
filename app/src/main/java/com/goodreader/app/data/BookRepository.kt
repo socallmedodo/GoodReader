@@ -17,7 +17,8 @@ class BookRepository(context: Context) {
         if (existingIndex >= 0) {
             val old = current.removeAt(existingIndex)
             current.add(book.copy(id = old.id, progress = old.progress,
-                bookmarked = old.bookmarked, bookmarkLocation = old.bookmarkLocation, highlights = old.highlights))
+                bookmarked = old.bookmarked, bookmarkLocation = old.bookmarkLocation,
+                highlights = old.highlights, folderId = book.folderId ?: old.folderId))
         } else {
             current.add(book)
         }
@@ -37,12 +38,42 @@ class BookRepository(context: Context) {
         return changed
     }
 
+    fun loadFolders(): List<LibraryFolder> = ModelJson.decodeFolders(preferences.getString(KEY_FOLDERS, null))
+
+    fun createFolder(name: String): LibraryFolder {
+        val cleanName = name.trim()
+        require(cleanName.isNotBlank()) { "Enter a folder name." }
+        require(loadFolders().none { it.name.equals(cleanName, ignoreCase = true) }) {
+            "A folder with this name already exists."
+        }
+        val folder = LibraryFolder(name = cleanName)
+        saveFolders(loadFolders() + folder)
+        return folder
+    }
+
+    fun moveBooks(bookIds: Set<String>, folderId: String?): List<LibraryBook> {
+        val changed = load().map { book -> if (book.id in bookIds) book.copy(folderId = folderId) else book }
+        save(changed)
+        return changed.sortedByDescending { it.lastOpened }
+    }
+
+    fun removeBooks(bookIds: Set<String>): List<LibraryBook> {
+        val changed = load().filterNot { it.id in bookIds }
+        save(changed)
+        return changed.sortedByDescending { it.lastOpened }
+    }
+
+    private fun saveFolders(folders: List<LibraryFolder>) {
+        preferences.edit().putString(KEY_FOLDERS, ModelJson.encodeFolders(folders)).apply()
+    }
+
     private fun save(books: List<LibraryBook>) {
         preferences.edit().putString(KEY_BOOKS, ModelJson.encodeBooks(books)).apply()
     }
 
     companion object {
         private const val KEY_BOOKS = "books_json"
+        private const val KEY_FOLDERS = "folders_json"
     }
 }
 
