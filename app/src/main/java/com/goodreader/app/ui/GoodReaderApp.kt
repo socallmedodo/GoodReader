@@ -10,6 +10,10 @@ import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import androidx.documentfile.provider.DocumentFile
 import android.os.ParcelFileDescriptor
+import android.text.Layout
+import android.text.StaticLayout
+import android.text.TextDirectionHeuristics
+import android.text.TextPaint
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -23,6 +27,7 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -42,6 +47,8 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.text.selection.rememberSelectionState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -85,6 +92,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -124,6 +132,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import com.goodreader.app.data.BookRepository
 import com.goodreader.app.data.DocumentImporter
@@ -141,6 +151,13 @@ import kotlin.math.roundToInt
 private val BrandInk = Color(0xFF17211D)
 private val BrandAccent = Color(0xFFAA8054)
 private val AppBackground = Color(0xFFF3F0E8)
+private const val DEFAULT_HIGHLIGHT_COLOR = 0xFFFFE08AL
+private val HighlightColors = listOf(
+    0xFFFFE08AL to Color(0xFFFFE08A),
+    0xFFB9E6C7L to Color(0xFFB9E6C7),
+    0xFFAEDDF5L to Color(0xFFAEDDF5),
+    0xFFF2C4D8L to Color(0xFFF2C4D8),
+)
 
 @Composable
 fun GoodReaderApp() {
@@ -254,10 +271,11 @@ fun GoodReaderApp() {
                             it.copy(bookmarked = !it.bookmarked, bookmarkLocation = location)
                         }
                     },
-                    onHighlight = { start, end ->
+                    onHighlight = { start, end, color ->
                         library = repository.update(activeBook.id) { current ->
-                            val range = HighlightRange(start, end)
-                            if (range in current.highlights) current else current.copy(highlights = current.highlights + range)
+                            val range = HighlightRange(start, end, color)
+                            val withoutOverlap = current.highlights.filterNot { it.start < end && it.end > start }
+                            current.copy(highlights = withoutOverlap + range)
                         }
                     },
                     snackbarHostState = snackbar,
@@ -435,7 +453,7 @@ private fun ReaderScreen(
     onBack: () -> Unit,
     onProgress: (Float) -> Unit,
     onBookmark: (Float) -> Unit,
-    onHighlight: (Int, Int) -> Unit,
+    onHighlight: (Int, Int, Long) -> Unit,
     snackbarHostState: SnackbarHostState,
 ) {
     var showSettings by remember { mutableStateOf(false) }
@@ -453,6 +471,7 @@ private fun ReaderScreen(
     val colors = readerColors(settings)
     val context = LocalContext.current
     val view = LocalView.current
+    var fontPickerTarget by remember { mutableStateOf("english") }
     val fontPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) {
             runCatching {
@@ -464,7 +483,12 @@ private fun ReaderScreen(
                 val input = context.contentResolver.openInputStream(uri) ?: error("Could not open font file.")
                 input.use { source -> target.outputStream().use { output -> source.copyTo(output) } }
                 Typeface.createFromFile(target)
-                onSettingsChange(settings.copy(fontFamily = "custom:${target.absolutePath}"))
+                val family = "custom:${target.absolutePath}"
+                if (fontPickerTarget == "persian") {
+                    onSettingsChange(settings.copy(persianFontFamily = family))
+                } else {
+                    onSettingsChange(settings.copy(fontFamily = family))
+                }
             }.onFailure { error ->
                 android.widget.Toast.makeText(context, error.message ?: "Could not load this font.", android.widget.Toast.LENGTH_LONG).show()
             }
@@ -591,6 +615,13 @@ private fun ReaderScreen(
                     onProgress = { currentProgress = it; onProgress(it) },
                     highlights = book.highlights,
                     links = content.links,
+                    onHighlight = onHighlight,
+                    onShareQuote = { quote ->
+                        runCatching { shareQuoteStory(context, renderQuoteStory(quote, book.title)) }
+                            .onFailure { error ->
+                                android.widget.Toast.makeText(context, error.message ?: "Could not share the quote image.", android.widget.Toast.LENGTH_LONG).show()
+                            }
+                    },
                     onLinkClick = { link ->
                         if (link.isFootnote) {
                             val start = link.targetOffset.coerceIn(0, content.text.length)
@@ -632,7 +663,7 @@ private fun ReaderScreen(
                     val quote = quoteDraft.trim()
                     if (quote.isNotBlank()) {
                         val start = content.text.indexOf(quote)
-                        if (start >= 0) onHighlight(start, start + quote.length)
+                        if (start >= 0) onHighlight(start, start + quote.length, DEFAULT_HIGHLIGHT_COLOR)
                         runCatching { shareQuoteStory(context, storyBitmap) }
                             .onFailure { android.widget.Toast.makeText(context, it.message ?: "Could not share the quote image.", android.widget.Toast.LENGTH_LONG).show() }
                     }
@@ -643,7 +674,7 @@ private fun ReaderScreen(
                 TextButton(onClick = {
                     val quote = quoteDraft.trim()
                     val start = content.text.indexOf(quote)
-                    if (quote.isNotBlank() && start >= 0) onHighlight(start, start + quote.length)
+                    if (quote.isNotBlank() && start >= 0) onHighlight(start, start + quote.length, DEFAULT_HIGHLIGHT_COLOR)
                     showQuoteDialog = false
                 }) { Text("Highlight") }
             },
@@ -663,7 +694,14 @@ private fun ReaderScreen(
         ReaderSettingsSheet(
             settings = settings,
             onChange = onSettingsChange,
-            onPickFont = { fontPicker.launch(arrayOf("font/ttf", "font/otf", "application/x-font-ttf", "application/x-font-opentype", "*/*")) },
+            onPickPersianFont = {
+                fontPickerTarget = "persian"
+                fontPicker.launch(arrayOf("font/ttf", "font/otf", "application/x-font-ttf", "application/x-font-opentype", "*/*"))
+            },
+            onPickEnglishFont = {
+                fontPickerTarget = "english"
+                fontPicker.launch(arrayOf("font/ttf", "font/otf", "application/x-font-ttf", "application/x-font-opentype", "*/*"))
+            },
             isPdf = book.format == "pdf",
             onDismiss = { showSettings = false },
         )
@@ -722,131 +760,241 @@ private fun TextReader(
     onProgress: (Float) -> Unit,
     highlights: List<HighlightRange>,
     links: List<BookLink>,
+    onHighlight: (Int, Int, Long) -> Unit,
+    onShareQuote: (String) -> Unit,
     onLinkClick: (BookLink) -> Unit,
 ) {
-    val configuration = LocalConfiguration.current
-    val pages = remember(content.text, settings.fontSize, settings.pageMargin, configuration.screenWidthDp, configuration.screenHeightDp) {
-        paginateText(content.text, settings.fontSize, settings.pageMargin, configuration.screenWidthDp, configuration.screenHeightDp)
-    }
-    val startPage = remember(pages.size) { (initialProgress.coerceIn(0f, 1f) * (pages.size - 1).coerceAtLeast(0)).roundToInt() }
-    val pagerState = rememberPagerState(initialPage = startPage) { pages.size.coerceAtLeast(1) }
-    val scrollState = rememberLazyListState()
-
-    LaunchedEffect(pagerState.currentPage, pages.size, settings.mode) {
-        if (settings.mode == ReaderMode.PAGE && pages.isNotEmpty()) {
-            onProgress(pagerState.currentPage.toFloat() / (pages.size - 1).coerceAtLeast(1))
-        }
-    }
-    LaunchedEffect(settings.mode, pages.size, content.text.length) {
-        if (settings.mode == ReaderMode.SCROLL && initialProgress > 0f) {
-            withFrameNanos { }
-            val info = scrollState.layoutInfo
-            val item = info.visibleItemsInfo.firstOrNull()
-            val maxScroll = item?.let { (it.size - (info.viewportEndOffset - info.viewportStartOffset)).coerceAtLeast(0) } ?: 0
-            scrollState.scrollToItem(0, (initialProgress.coerceIn(0f, 1f) * maxScroll).roundToInt())
-        }
-    }
-    LaunchedEffect(jumpOffset, pages.size, settings.mode) {
-        if (jumpOffset >= 0 && pages.isNotEmpty()) {
-            val target = pages.indexOfFirst { jumpOffset in it.start until it.end }.let { if (it < 0) 0 else it }
-            if (settings.mode == ReaderMode.PAGE) {
-                pagerState.scrollToPage(target)
-            } else {
-                withFrameNanos { }
-                val info = scrollState.layoutInfo
-                val item = info.visibleItemsInfo.firstOrNull()
-                val maxScroll = item?.let { (it.size - (info.viewportEndOffset - info.viewportStartOffset)).coerceAtLeast(0) } ?: 0
-                scrollState.scrollToItem(0, (jumpOffset.toFloat() / content.text.length.coerceAtLeast(1) * maxScroll).roundToInt())
-            }
-        }
-    }
-    LaunchedEffect(seekVersion, settings.mode, pages.size) {
-        if (seekVersion > 0) {
-            if (settings.mode == ReaderMode.PAGE) {
-                pagerState.scrollToPage((seekProgress.coerceIn(0f, 1f) * (pages.size - 1).coerceAtLeast(0)).roundToInt())
-            } else {
-                withFrameNanos { }
-                val info = scrollState.layoutInfo
-                val item = info.visibleItemsInfo.firstOrNull()
-                val maxScroll = item?.let { (it.size - (info.viewportEndOffset - info.viewportStartOffset)).coerceAtLeast(0) } ?: 0
-                scrollState.scrollToItem(0, (seekProgress.coerceIn(0f, 1f) * maxScroll).roundToInt())
-            }
-        }
-    }
-    LaunchedEffect(settings.mode, scrollState, content.text.length) {
-        if (settings.mode == ReaderMode.SCROLL) {
-            var lastPercent = -1
-            snapshotFlow { scrollState.firstVisibleItemScrollOffset }.collect {
-                val info = scrollState.layoutInfo
-                val item = info.visibleItemsInfo.firstOrNull()
-                if (item != null) {
-                    val maxScroll = (item.size - (info.viewportEndOffset - info.viewportStartOffset)).coerceAtLeast(1)
-                    val percent = (scrollState.firstVisibleItemScrollOffset.toFloat() / maxScroll).coerceIn(0f, 1f).times(100).roundToInt()
-                    if (percent != lastPercent) {
-                        lastPercent = percent
-                        onProgress(percent / 100f)
-                    }
-                }
-            }
-        }
-    }
-
-    val fontFamily = remember(settings.fontFamily) {
-        when {
-            settings.fontFamily == "sans" -> FontFamily.SansSerif
-            settings.fontFamily == "mono" -> FontFamily.Monospace
-            settings.fontFamily.startsWith("custom:") -> runCatching {
-                FontFamily(Typeface.createFromFile(settings.fontFamily.removePrefix("custom:")))
-            }.getOrDefault(FontFamily.Serif)
-            else -> FontFamily.Serif
-        }
-    }
-    val textStyle = androidx.compose.ui.text.TextStyle(
-        fontFamily = fontFamily,
+    val density = LocalDensity.current
+    val englishTypeface = remember(settings.fontFamily) { typefaceForSetting(settings.fontFamily) }
+    val persianTypeface = remember(settings.persianFontFamily) { typefaceForSetting(settings.persianFontFamily) }
+    val englishFontFamily = remember(settings.fontFamily) { fontFamilyForSetting(settings.fontFamily) }
+    val persianFontFamily = remember(settings.persianFontFamily) { fontFamilyForSetting(settings.persianFontFamily) }
+    val textStyle = TextStyle(
+        fontFamily = englishFontFamily,
         fontSize = settings.fontSize.sp,
         lineHeight = (settings.fontSize * settings.lineSpacing).sp,
         color = colors.foreground,
         textAlign = TextAlign.Justify,
-        textDirection = TextDirection.ContentOrRtl,
+        textDirection = TextDirection.Content,
         platformStyle = PlatformTextStyle(includeFontPadding = false),
     )
+    val isRtl = remember(content.text) { isRtlBook(content.text) }
 
-    if (settings.mode == ReaderMode.PAGE) {
-        Box(Modifier.fillMaxSize()) {
-            HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize(),
-                pageSpacing = 14.dp, contentPadding = PaddingValues(horizontal = 18.dp)) { page ->
-                Card(Modifier.fillMaxSize().padding(vertical = 18.dp), shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = colors.background),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 5.dp)) {
-                    Column(Modifier.fillMaxSize().padding(horizontal = settings.pageMargin.dp, vertical = 28.dp)) {
-                        val currentPage = pages.getOrNull(page)
-                        SelectableReaderText(
-                            annotatedText = linkedText(currentPage?.text.orEmpty(), highlights, links, currentPage?.start ?: 0),
-                            style = textStyle,
-                            modifier = Modifier.fillMaxWidth(),
-                            onLinkClick = onLinkClick,
-                        )
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val pageWidthPx = with(density) {
+            (maxWidth - 36.dp - settings.pageMargin.dp * 2).toPx().roundToInt().coerceAtLeast(160)
+        }
+        val pageHeightPx = with(density) {
+            (maxHeight - 100.dp).toPx().roundToInt().coerceAtLeast(220)
+        }
+        val pages = remember(
+            content.text, settings.fontSize, settings.lineSpacing, settings.fontFamily,
+            pageWidthPx, pageHeightPx, density.density,
+        ) {
+            paginateText(
+                text = content.text,
+                fontSizeSp = settings.fontSize,
+                lineSpacing = settings.lineSpacing,
+                widthPx = pageWidthPx,
+                heightPx = pageHeightPx,
+                typeface = englishTypeface,
+                density = density.density,
+            )
+        }
+        val startPage = remember(pages.size) {
+            (initialProgress.coerceIn(0f, 1f) * (pages.size - 1).coerceAtLeast(0)).roundToInt()
+        }
+        val pagerState = rememberPagerState(initialPage = startPage) { pages.size.coerceAtLeast(1) }
+        val scrollState = rememberLazyListState()
+        var fullTextLayout by remember(content.text, settings.fontSize, settings.lineSpacing, settings.fontFamily) {
+            mutableStateOf<TextLayoutResult?>(null)
+        }
+        var selectedRange by remember(content.text) { mutableStateOf<HighlightRange?>(null) }
+        var selectedQuote by remember(content.text) { mutableStateOf("") }
+        var clearSelection by remember(content.text) { mutableStateOf<(() -> Unit)?>(null) }
+
+        LaunchedEffect(pagerState.currentPage, pages.size, settings.mode) {
+            if (settings.mode == ReaderMode.PAGE && pages.isNotEmpty()) {
+                onProgress(pagerState.currentPage.toFloat() / (pages.size - 1).coerceAtLeast(1))
+            }
+        }
+        LaunchedEffect(settings.mode, pages.size, content.text.length) {
+            if (settings.mode == ReaderMode.SCROLL && initialProgress > 0f) {
+                withFrameNanos { }
+                val info = scrollState.layoutInfo
+                val item = info.visibleItemsInfo.firstOrNull()
+                if (item != null) {
+                    val maxScroll = (item.size - (info.viewportEndOffset - info.viewportStartOffset)).coerceAtLeast(0)
+                    scrollState.scrollToItem(0, (initialProgress.coerceIn(0f, 1f) * maxScroll).roundToInt())
+                }
+            }
+        }
+        LaunchedEffect(jumpOffset, pages.size, settings.mode, content.text) {
+            if (jumpOffset >= 0 && pages.isNotEmpty()) {
+                if (settings.mode == ReaderMode.PAGE) {
+                    val target = pages.indexOfFirst { jumpOffset >= it.start && jumpOffset < it.end }
+                        .let { if (it < 0) pages.lastIndex.coerceAtLeast(0) else it }
+                    pagerState.scrollToPage(target)
+                } else {
+                    val layout = snapshotFlow { fullTextLayout }.filterNotNull().first()
+                    val offset = jumpOffset.coerceIn(0, content.text.length)
+                    val line = layout.getLineForOffset(offset)
+                    scrollState.scrollToItem(0, layout.getLineTop(line).roundToInt())
+                }
+            }
+        }
+        LaunchedEffect(seekVersion, settings.mode, pages.size) {
+            if (seekVersion > 0) {
+                if (settings.mode == ReaderMode.PAGE) {
+                    pagerState.scrollToPage((seekProgress.coerceIn(0f, 1f) * (pages.size - 1).coerceAtLeast(0)).roundToInt())
+                } else {
+                    withFrameNanos { }
+                    val info = scrollState.layoutInfo
+                    val item = info.visibleItemsInfo.firstOrNull()
+                    if (item != null) {
+                        val maxScroll = (item.size - (info.viewportEndOffset - info.viewportStartOffset)).coerceAtLeast(0)
+                        scrollState.scrollToItem(0, (seekProgress.coerceIn(0f, 1f) * maxScroll).roundToInt())
                     }
                 }
             }
-            Surface(Modifier.align(Alignment.BottomCenter).padding(bottom = 7.dp),
-                shape = RoundedCornerShape(20.dp), color = colors.background.copy(alpha = 0.94f), shadowElevation = 3.dp) {
-                Text("PAGE ${pagerState.currentPage + 1}  /  ${pages.size}",
-                    Modifier.padding(horizontal = 14.dp, vertical = 6.dp), fontSize = 10.sp,
-                    letterSpacing = 1.2.sp, fontWeight = FontWeight.SemiBold, color = colors.secondary)
+        }
+        LaunchedEffect(settings.mode, scrollState, content.text.length) {
+            if (settings.mode == ReaderMode.SCROLL) {
+                var lastPercent = -1
+                snapshotFlow {
+                    val info = scrollState.layoutInfo
+                    Triple(
+                        scrollState.firstVisibleItemScrollOffset,
+                        info.visibleItemsInfo.firstOrNull()?.size ?: 0,
+                        (info.viewportEndOffset - info.viewportStartOffset),
+                    )
+                }.collect { (offset, itemHeight, viewportHeight) ->
+                    if (itemHeight > 0) {
+                        val maxScroll = (itemHeight - viewportHeight).coerceAtLeast(1)
+                        val percent = (offset.toFloat() / maxScroll).coerceIn(0f, 1f).times(100).roundToInt()
+                        if (percent != lastPercent) {
+                            lastPercent = percent
+                            onProgress(percent / 100f)
+                        }
+                    }
+                }
             }
         }
-    } else {
-        LazyColumn(state = scrollState, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(
-            start = settings.pageMargin.dp, end = settings.pageMargin.dp, top = 30.dp, bottom = 36.dp,
-        )) {
-            item {
-                SelectableReaderText(
-                    annotatedText = linkedText(content.text, highlights, links, 0),
-                    style = textStyle,
-                    modifier = Modifier.fillMaxWidth(),
-                    onLinkClick = onLinkClick,
-                )
+
+        if (settings.mode == ReaderMode.PAGE) {
+            Box(Modifier.fillMaxSize()) {
+                HorizontalPager(
+                    state = pagerState,
+                    modifier = Modifier.fillMaxSize(),
+                    pageSpacing = 14.dp,
+                    contentPadding = PaddingValues(horizontal = 18.dp),
+                    reverseLayout = isRtl,
+                ) { page ->
+                    val currentPage = pages.getOrNull(page)
+                    Card(
+                        Modifier.fillMaxSize().padding(vertical = 18.dp),
+                        shape = RoundedCornerShape(18.dp),
+                        colors = CardDefaults.cardColors(containerColor = colors.background),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 5.dp),
+                    ) {
+                        Column(Modifier.fillMaxSize().padding(
+                            horizontal = settings.pageMargin.dp,
+                            vertical = 28.dp,
+                        )) {
+                            val pageText = currentPage?.text.orEmpty()
+                            SelectableReaderText(
+                                annotatedText = linkedText(pageText, highlights, links, currentPage?.start ?: 0, persianFontFamily),
+                                sourceText = pageText,
+                                baseOffset = currentPage?.start ?: 0,
+                                style = textStyle,
+                                modifier = Modifier.fillMaxWidth(),
+                                onLinkClick = onLinkClick,
+                                onTextLayout = {},
+                                onSelection = { start, end, quote, clear ->
+                                    selectedRange = HighlightRange(start, end)
+                                    selectedQuote = quote
+                                    clearSelection = clear
+                                },
+                            )
+                        }
+                    }
+                }
+                Surface(
+                    Modifier.align(Alignment.BottomCenter).padding(bottom = 7.dp),
+                    shape = RoundedCornerShape(20.dp),
+                    color = colors.background.copy(alpha = 0.94f),
+                    shadowElevation = 3.dp,
+                ) {
+                    Text(
+                        "PAGE ${pagerState.currentPage + 1}  /  ${pages.size}",
+                        Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                        fontSize = 10.sp, letterSpacing = 1.2.sp,
+                        fontWeight = FontWeight.SemiBold, color = colors.secondary,
+                    )
+                }
+            }
+        } else {
+            LazyColumn(
+                state = scrollState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(
+                    start = settings.pageMargin.dp,
+                    end = settings.pageMargin.dp,
+                    top = 30.dp,
+                    bottom = 36.dp,
+                ),
+            ) {
+                item {
+                    SelectableReaderText(
+                        annotatedText = linkedText(content.text, highlights, links, 0, persianFontFamily),
+                        sourceText = content.text,
+                        baseOffset = 0,
+                        style = textStyle,
+                        modifier = Modifier.fillMaxWidth(),
+                        onLinkClick = onLinkClick,
+                        onTextLayout = { fullTextLayout = it },
+                        onSelection = { start, end, quote, clear ->
+                            selectedRange = HighlightRange(start, end)
+                            selectedQuote = quote
+                            clearSelection = clear
+                        },
+                    )
+                }
+            }
+        }
+
+        val activeSelection = selectedRange
+        if (activeSelection != null && selectedQuote.isNotBlank()) {
+            Surface(
+                modifier = Modifier.align(Alignment.BottomCenter).padding(horizontal = 10.dp, vertical = 10.dp),
+                shape = RoundedCornerShape(24.dp),
+                color = if (settings.palette == ReaderPalette.NIGHT) Color(0xFF25272C) else Color.White,
+                shadowElevation = 9.dp,
+                tonalElevation = 3.dp,
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text("Highlight", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = colors.foreground)
+                    HighlightColors.forEach { (value, tint) ->
+                        Box(
+                            Modifier.size(25.dp).clip(CircleShape).background(tint)
+                                .clickable {
+                                    onHighlight(activeSelection.start, activeSelection.end, value)
+                                    clearSelection?.invoke()
+                                    selectedRange = null
+                                    selectedQuote = ""
+                                    clearSelection = null
+                                },
+                        )
+                    }
+                    Box(Modifier.width(1.dp).height(24.dp).background(colors.divider))
+                    TextButton(onClick = { onShareQuote(selectedQuote) }) {
+                        Text("Instagram", fontSize = 11.sp)
+                    }
+                }
             }
         }
     }
@@ -854,31 +1002,82 @@ private fun TextReader(
 
 private data class TextPage(val start: Int, val end: Int, val text: String)
 
-private fun paginateText(text: String, fontSize: Float, margin: Float, widthDp: Int, heightDp: Int): List<TextPage> {
+private fun paginateText(
+    text: String,
+    fontSizeSp: Float,
+    lineSpacing: Float,
+    widthPx: Int,
+    heightPx: Int,
+    typeface: Typeface,
+    density: Float,
+): List<TextPage> {
     if (text.isBlank()) return listOf(TextPage(0, 0, ""))
-    val availableWidth = (widthDp - margin * 2f - 18f).coerceAtLeast(180f)
-    val availableHeight = (heightDp - 190f).coerceAtLeast(320f)
-    val charactersPerLine = (availableWidth / (fontSize * 0.53f)).toInt().coerceAtLeast(18)
-    val linesPerPage = (availableHeight / (fontSize * 1.78f)).toInt().coerceAtLeast(8)
-    val target = (charactersPerLine * linesPerPage * 0.82f).toInt().coerceIn(450, 2600)
-    val result = mutableListOf<TextPage>()
+    val paint = TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        textSize = fontSizeSp * density
+        this.typeface = typeface
+        isSubpixelText = true
+    }
+    val pages = mutableListOf<TextPage>()
     var start = 0
     while (start < text.length) {
-        var end = (start + target).coerceAtMost(text.length)
-        if (end < text.length) {
-            val breakAt = text.lastIndexOfAny(charArrayOf(' ', '\n', '\t'), end)
-            if (breakAt > start + target / 2) end = breakAt + 1
+        val windowEnd = (start + 9000).coerceAtMost(text.length)
+        val layout = StaticLayout.Builder.obtain(text, start, windowEnd, paint, widthPx.coerceAtLeast(120))
+            .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+            .setTextDirection(TextDirectionHeuristics.FIRSTSTRONG_LTR)
+            .setLineSpacing(0f, lineSpacing)
+            .setIncludePad(false)
+            .setBreakStrategy(Layout.BREAK_STRATEGY_HIGH_QUALITY)
+            .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NORMAL)
+            .setJustificationMode(Layout.JUSTIFICATION_MODE_INTER_WORD)
+            .build()
+        var lastFitLine = -1
+        for (line in 0 until layout.lineCount) {
+            val lineBottom = layout.getLineBottom(line) - layout.getLineTop(0)
+            if (lineBottom <= heightPx) lastFitLine = line else break
         }
-        val raw = text.substring(start, end)
-        val leading = raw.indexOfFirst { !it.isWhitespace() }.let { if (it < 0) 0 else it }
-        val trailing = raw.indexOfLast { !it.isWhitespace() } + 1
-        val actualStart = start + leading
-        val actualEnd = (start + trailing).coerceAtLeast(actualStart)
-        result += TextPage(actualStart, actualEnd, text.substring(actualStart, actualEnd))
+        if (lastFitLine < 0) lastFitLine = 0
+        var end = start + layout.getLineEnd(lastFitLine)
+        if (end <= start) end = (start + 1).coerceAtMost(text.length)
+        end = end.coerceAtMost(text.length)
+        pages += TextPage(start, end, text.substring(start, end))
         start = end
-        while (start < text.length && text[start].isWhitespace()) start++
     }
-    return result.ifEmpty { listOf(TextPage(0, text.length, text)) }
+    return pages.ifEmpty { listOf(TextPage(0, text.length, text)) }
+}
+
+private fun isRtlBook(text: String): Boolean {
+    var rtlLetters = 0
+    var latinLetters = 0
+    for (character in text) {
+        if (!character.isLetter()) continue
+        when (Character.UnicodeScript.of(character.code)) {
+            Character.UnicodeScript.ARABIC, Character.UnicodeScript.HEBREW -> rtlLetters++
+            Character.UnicodeScript.LATIN -> latinLetters++
+            else -> Unit
+        }
+        if (rtlLetters + latinLetters >= 1200) break
+    }
+    return rtlLetters > latinLetters && rtlLetters >= 35
+}
+
+private fun typefaceForSetting(setting: String): Typeface = when {
+    setting == "sans" || setting == "arabic-sans" -> Typeface.create("sans-serif", Typeface.NORMAL)
+    setting == "mono" -> Typeface.create("monospace", Typeface.NORMAL)
+    setting == "naskh" -> Typeface.create("serif", Typeface.NORMAL)
+    setting.startsWith("custom:") -> runCatching {
+        Typeface.createFromFile(setting.removePrefix("custom:"))
+    }.getOrDefault(Typeface.DEFAULT)
+    else -> Typeface.DEFAULT
+}
+
+private fun fontFamilyForSetting(setting: String): FontFamily = when {
+    setting == "sans" || setting == "arabic-sans" -> FontFamily.SansSerif
+    setting == "mono" -> FontFamily.Monospace
+    setting == "naskh" -> FontFamily(Typeface.create("serif", Typeface.NORMAL))
+    setting.startsWith("custom:") -> runCatching {
+        FontFamily(Typeface.createFromFile(setting.removePrefix("custom:")))
+    }.getOrDefault(FontFamily.Default)
+    else -> FontFamily.Default
 }
 
 private class PdfSession(private val descriptor: ParcelFileDescriptor, private val renderer: PdfRenderer) : Closeable {
@@ -1042,7 +1241,8 @@ private fun TextButtonLike(text: String, onClick: () -> Unit) {
 private fun ReaderSettingsSheet(
     settings: ReaderSettings,
     onChange: (ReaderSettings) -> Unit,
-    onPickFont: () -> Unit,
+    onPickPersianFont: () -> Unit,
+    onPickEnglishFont: () -> Unit,
     isPdf: Boolean,
     onDismiss: () -> Unit,
 ) {
@@ -1061,15 +1261,24 @@ private fun ReaderSettingsSheet(
             Spacer(Modifier.height(12.dp))
             SettingLabel("Text size · ${settings.fontSize.roundToInt()}")
             Slider(value = settings.fontSize, onValueChange = { onChange(settings.copy(fontSize = it)) }, valueRange = 14f..36f, steps = 21)
-            SettingLabel("Typeface")
+            SettingLabel("Persian typeface")
+            Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                FilterChip(selected = settings.persianFontFamily == "naskh", onClick = { onChange(settings.copy(persianFontFamily = "naskh")) }, label = { Text("Naskh") })
+                FilterChip(selected = settings.persianFontFamily == "arabic-sans", onClick = { onChange(settings.copy(persianFontFamily = "arabic-sans")) }, label = { Text("Arabic Sans") })
+                FilterChip(selected = settings.persianFontFamily == "system", onClick = { onChange(settings.copy(persianFontFamily = "system")) }, label = { Text("System") })
+            }
+            OutlinedButton(onClick = onPickPersianFont, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) {
+                Text(if (settings.persianFontFamily.startsWith("custom:")) "Change Persian font" else "Import Persian font (TTF / OTF)")
+            }
+            Spacer(Modifier.height(10.dp))
+            SettingLabel("English / Latin typeface")
             Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                 FilterChip(selected = settings.fontFamily == "serif", onClick = { onChange(settings.copy(fontFamily = "serif")) }, label = { Text("Serif") })
                 FilterChip(selected = settings.fontFamily == "sans", onClick = { onChange(settings.copy(fontFamily = "sans")) }, label = { Text("Sans") })
                 FilterChip(selected = settings.fontFamily == "mono", onClick = { onChange(settings.copy(fontFamily = "mono")) }, label = { Text("Mono") })
             }
-            Spacer(Modifier.height(4.dp))
-            OutlinedButton(onClick = onPickFont, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) {
-                Text(if (settings.fontFamily.startsWith("custom:")) "Change custom font" else "Choose a font (TTF / OTF)")
+            OutlinedButton(onClick = onPickEnglishFont, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) {
+                Text(if (settings.fontFamily.startsWith("custom:")) "Change English font" else "Import English font (TTF / OTF)")
             }
             Spacer(Modifier.height(10.dp))
             SettingLabel("Line spacing · ${String.format("%.1f", settings.lineSpacing)}")
@@ -1117,6 +1326,7 @@ private fun loadSettings(context: Context): ReaderSettings {
     return ReaderSettings(
         fontSize = prefs.getFloat("fontSize", 21f),
         fontFamily = prefs.getString("fontFamily", "serif") ?: "serif",
+        persianFontFamily = prefs.getString("persianFontFamily", "naskh") ?: "naskh",
         lineSpacing = prefs.getFloat("lineSpacing", 1.75f),
         pageMargin = prefs.getFloat("pageMargin", 22f),
         palette = runCatching { ReaderPalette.valueOf(prefs.getString("palette", "PAPER") ?: "PAPER") }.getOrDefault(ReaderPalette.PAPER),
@@ -1131,6 +1341,7 @@ private fun saveSettings(context: Context, settings: ReaderSettings) {
     context.getSharedPreferences("goodreader_settings", Context.MODE_PRIVATE).edit()
         .putFloat("fontSize", settings.fontSize)
         .putString("fontFamily", settings.fontFamily)
+        .putString("persianFontFamily", settings.persianFontFamily)
         .putFloat("lineSpacing", settings.lineSpacing)
         .putFloat("pageMargin", settings.pageMargin)
         .putString("palette", settings.palette.name)
@@ -1182,33 +1393,64 @@ private fun scanSupportedDocuments(context: Context, root: DocumentFile?): List<
 }
 
 
-private fun linkedText(text: String, highlights: List<HighlightRange>, links: List<BookLink>, baseOffset: Int): AnnotatedString =
-    buildAnnotatedString {
-        append(text)
-        highlights.forEach { range ->
-            val start = (range.start - baseOffset).coerceIn(0, text.length)
-            val end = (range.end - baseOffset).coerceIn(0, text.length)
-            if (end > start) addStyle(SpanStyle(background = Color(0xFFFFE6A3)), start, end)
-        }
-        links.forEach { link ->
-            val start = (link.start - baseOffset).coerceIn(0, text.length)
-            val end = (link.end - baseOffset).coerceIn(0, text.length)
-            if (end > start && link.end > baseOffset && link.start < baseOffset + text.length) {
-                addStyle(SpanStyle(color = BrandAccent, textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline), start, end)
-                addStringAnnotation("book-link", "${link.targetOffset}:${link.isFootnote}", start, end)
-            }
+private fun linkedText(
+    text: String,
+    highlights: List<HighlightRange>,
+    links: List<BookLink>,
+    baseOffset: Int,
+    persianFontFamily: FontFamily,
+): AnnotatedString = buildAnnotatedString {
+    append(text)
+    var runStart = -1
+    for (index in text.indices) {
+        val isArabic = Character.UnicodeScript.of(text[index].code) == Character.UnicodeScript.ARABIC
+        if (isArabic && runStart < 0) runStart = index
+        if (!isArabic && runStart >= 0) {
+            addStyle(SpanStyle(fontFamily = persianFontFamily), runStart, index)
+            runStart = -1
         }
     }
-
+    if (runStart >= 0) addStyle(SpanStyle(fontFamily = persianFontFamily), runStart, text.length)
+    highlights.forEach { range ->
+        val start = (range.start - baseOffset).coerceIn(0, text.length)
+        val end = (range.end - baseOffset).coerceIn(0, text.length)
+        if (end > start) addStyle(SpanStyle(background = Color(range.color.toInt())), start, end)
+    }
+    links.forEach { link ->
+        val start = (link.start - baseOffset).coerceIn(0, text.length)
+        val end = (link.end - baseOffset).coerceIn(0, text.length)
+        if (end > start && link.end > baseOffset && link.start < baseOffset + text.length) {
+            addStyle(SpanStyle(color = BrandAccent, textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline), start, end)
+            addStringAnnotation("book-link", "${link.targetOffset}:${link.isFootnote}", start, end)
+        }
+    }
+}
 @Composable
 private fun SelectableReaderText(
     annotatedText: AnnotatedString,
+    sourceText: String,
+    baseOffset: Int,
     style: TextStyle,
     modifier: Modifier,
     onLinkClick: (BookLink) -> Unit,
+    onTextLayout: (TextLayoutResult) -> Unit,
+    onSelection: (Int, Int, String, () -> Unit) -> Unit,
 ) {
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
-    androidx.compose.foundation.text.selection.SelectionContainer {
+    val selectionState = rememberSelectionState()
+    val selectedText by remember {
+        derivedStateOf { selectionState.selectedTexts.joinToString("") { it.text }.trim() }
+    }
+    LaunchedEffect(selectedText, sourceText, baseOffset) {
+        if (selectedText.isNotBlank()) {
+            val localStart = sourceText.indexOf(selectedText)
+            if (localStart >= 0) {
+                val start = baseOffset + localStart
+                onSelection(start, start + selectedText.length, selectedText) { selectionState.clear() }
+            }
+        }
+    }
+    SelectionContainer(state = selectionState) {
         Text(
             text = annotatedText,
             style = style,
@@ -1223,7 +1465,10 @@ private fun SelectableReaderText(
                     }
                 }
             },
-            onTextLayout = { layout = it },
+            onTextLayout = {
+                layout = it
+                onTextLayout(it)
+            },
         )
     }
 }
