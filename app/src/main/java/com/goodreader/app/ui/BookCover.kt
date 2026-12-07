@@ -204,7 +204,7 @@ object BookCoverLoader {
     }
 
     private fun attribute(tag: String, name: String): String? =
-        Regex("(?:^|\\\\s)\${Regex.escape(name)}\\\\s*=\\\\s*[\\\"']([^\\\"']*)[\\\"']", RegexOption.IGNORE_CASE)
+        Regex("(?:^|\\\\s)${Regex.escape(name)}\\\\s*=\\\\s*[\\\"']([^\\\"']*)[\\\"']", RegexOption.IGNORE_CASE)
             .find(tag)?.groupValues?.getOrNull(1)
 
     private fun resolvePath(base: String, href: String): String {
