@@ -35,3 +35,7 @@ The rate limiter is approximate and location-local, not a strict global quota. T
 ## Privacy
 
 No provider API key is embedded in the Android app or stored in this repository. The Worker does not log prompts or answers. Only the selected passage and short surrounding context are sent for inference.
+
+## Deployment
+
+Cloudflare Workers Builds should use the `feature/premium-reader-v2` production branch and `/backend` as the root directory.
