@@ -15,7 +15,7 @@ This audit reflects source inspection. It does not claim that every device-speci
 - Reader settings for page/scroll mode, font families, custom TTF/OTF fonts, margins, line spacing, page warmth, brightness, themes and keep-screen-on.
 - Text pagination, text selection, color highlights, chapter navigation, EPUB internal links and footnote dialogs.
 - PDF page rendering with pinch zoom and pan.
-- Reading position, a per-book bookmark, and text search.
+- Reading position, a per-book bookmark, text search, and saved notes attached to selected passages.
 - Quote-story editor and sharing flow.
 - GoodReader Insight connection to the deployed Cloudflare Worker.
 - Offline reading without a required account or reading server.
@@ -23,13 +23,14 @@ This audit reflects source inspection. It does not claim that every device-speci
 ## Finalization changes in this branch
 
 - Pagination runs on `Dispatchers.Default` instead of synchronously in the composable, reducing the risk of UI stalls for long texts.
-- Foreground reading time is persisted in the book model. The counter pauses when the app is backgrounded.
+- Foreground reading time is persisted in the book model and a configurable daily goal is tracked separately. The daily counter rolls over at local midnight and pauses when the app is backgrounded.
 - Library sorting supports recent activity, title and reading progress.
 - Folders can be renamed and deleted; deleting a folder returns its books to the root library rather than deleting them.
 - Saved bookmark actions include jump, update and remove.
 - In-book search supports Find Next, wrap-around and explicit no-result feedback.
 - Imports validate file extensions against the actual supported-format list before persisting a URI permission.
 - Highlights can be exported as Markdown for selected text-based books.
+- Selected-text notes are persisted with their source offsets; the library includes a global notes archive that can reopen the originating passage.
 - ZIP backup/restore covers library metadata, folders, reading settings, AI endpoint and custom fonts, with size and schema validation.
 - Unit tests cover library sorting, time formatting, persisted book data, legacy data defaults and malformed stored JSON.
 - Debug CI is configured to run `testDebugUnitTest` before building the APK.
