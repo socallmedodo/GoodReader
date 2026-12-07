@@ -12,6 +12,13 @@ import androidx.documentfile.provider.DocumentFile
 import android.os.ParcelFileDescriptor
 import android.text.Layout
 import android.text.Spannable
+import android.text.Selection
+import android.text.style.BackgroundColorSpan
+import android.text.style.ClickableSpan
+import android.text.style.ForegroundColorSpan
+import android.text.style.UnderlineSpan
+import android.text.method.LinkMovementMethod
+import android.text.Spannable
 import android.text.SpannableString
 import android.text.Selection
 import android.text.method.LinkMovementMethod
