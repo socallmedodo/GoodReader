@@ -120,6 +120,28 @@ object LibraryBackupManager {
             if (bytes.isEmpty()) JSONObject() else JSONObject(String(bytes, StandardCharsets.UTF_8))
         }
 
+        val libraryDocument = decodedPreferences.getValue("goodreader_library")
+        val booksJson = libraryDocument.optJSONObject("books_json")
+            ?.takeIf { it.optString("type") == "string" }
+            ?.optString("value")
+            ?: throw IOException("The backup does not contain valid library entries.")
+        val booksArray = runCatching { JSONArray(booksJson) }
+            .getOrElse { throw IOException("The backup's library data is damaged.") }
+        require(booksArray.length() <= 10_000) { "The backup contains too many books." }
+        for (index in 0 until booksArray.length()) {
+            val item = booksArray.optJSONObject(index)
+                ?: throw IOException("A book entry in this backup is invalid.")
+            require(item.optString("uri").isNotBlank()) { "A book entry is missing its file reference." }
+        }
+        val foldersJson = libraryDocument.optJSONObject("folders_json")
+            ?.takeIf { it.optString("type") == "string" }
+            ?.optString("value")
+        if (!foldersJson.isNullOrBlank()) {
+            val foldersArray = runCatching { JSONArray(foldersJson) }
+                .getOrElse { throw IOException("The backup's folder data is damaged.") }
+            require(foldersArray.length() <= 2_000) { "The backup contains too many folders." }
+        }
+
         val fontDirectory = java.io.File(context.filesDir, "reader-fonts")
         if (!fontDirectory.exists() && !fontDirectory.mkdirs()) {
             throw IOException("Could not prepare the custom-font folder.")
@@ -196,7 +218,9 @@ object LibraryBackupManager {
                 }
             }
         }
-        editor.commit()
+        if (!editor.commit()) {
+            throw IOException("Could not save GoodReader backup data.")
+        }
     }
 
     private fun rewriteCustomFontPaths(
