@@ -23,6 +23,7 @@ class BookModelsTest {
             folderId = "folder-1",
             totalReadingSeconds = 9876L,
             notes = listOf(BookNote(id = "note-1", start = 10, end = 20, quote = "quoted text", text = "My note", createdAt = 765432L)),
+            author = "Ursula K. Le Guin",
         )
 
         val decoded = ModelJson.decodeBooks(ModelJson.encodeBooks(listOf(original))).single()
@@ -30,6 +31,7 @@ class BookModelsTest {
         assertEquals(original.id, decoded.id)
         assertEquals(original.uri, decoded.uri)
         assertEquals(original.title, decoded.title)
+        assertEquals(original.author, decoded.author)
         assertEquals(original.format, decoded.format)
         assertEquals(original.lastOpened, decoded.lastOpened)
         assertEquals(original.progress, decoded.progress, 0.0001f)
@@ -57,6 +59,7 @@ class BookModelsTest {
         assertEquals(0L, decoded.totalReadingSeconds)
         assertTrue(decoded.notes.isEmpty())
         assertEquals("Legacy book", decoded.title)
+        assertEquals("", decoded.author)
     }
 
     @Test
