@@ -167,6 +167,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import com.goodreader.app.data.BookRepository
+import com.goodreader.app.data.ReadingStatsRepository
 import com.goodreader.app.data.AiInsightClient
 import com.goodreader.app.data.AiInsightResponse
 import com.goodreader.app.data.DocumentImporter
@@ -184,6 +185,7 @@ import com.goodreader.app.model.LoadedBook
 import com.goodreader.app.model.ReaderMode
 import com.goodreader.app.model.ReaderPalette
 import com.goodreader.app.model.ReaderSettings
+import com.goodreader.app.model.DailyReadingStats
 import java.io.Closeable
 import kotlin.math.roundToInt
 
@@ -203,6 +205,8 @@ private val HighlightColors = listOf(
 fun GoodReaderApp() {
     val context = LocalContext.current
     val repository = remember(context) { BookRepository(context) }
+    val readingStatsRepository = remember(context) { ReadingStatsRepository(context) }
+    var dailyReadingStats by remember { mutableStateOf(readingStatsRepository.load()) }
     var library by remember { mutableStateOf(repository.load()) }
     var folders by remember { mutableStateOf(repository.loadFolders()) }
     var settings by remember { mutableStateOf(loadSettings(context)) }
@@ -309,6 +313,8 @@ fun GoodReaderApp() {
                 LibraryScreen(
                     books = library,
                     folders = folders,
+                    dailyStats = dailyReadingStats,
+                    onGoalChange = { minutes -> dailyReadingStats = readingStatsRepository.setGoalMinutes(minutes) },
                     onImport = { documentPicker.launch(arrayOf("*/*")) },
                     onOpen = { book -> selectedBookId = book.id },
                     onCreateFolder = { name, selectedIds ->
@@ -362,7 +368,10 @@ fun GoodReaderApp() {
                     onProgress = { progress ->
                         library = repository.update(activeBook.id) { it.copy(progress = progress, lastOpened = System.currentTimeMillis()) }
                     },
-                    onReadingTime = { seconds -> library = repository.addReadingTime(activeBook.id, seconds) },
+                    onReadingTime = { seconds ->
+                        library = repository.addReadingTime(activeBook.id, seconds)
+                        dailyReadingStats = readingStatsRepository.addSeconds(seconds)
+                    },
                     onBookmark = { location ->
                         library = repository.update(activeBook.id) {
                             it.copy(bookmarked = true, bookmarkLocation = location)
@@ -402,6 +411,7 @@ fun GoodReaderApp() {
                                     library = repository.load()
                                     folders = repository.loadFolders()
                                     settings = loadSettings(context)
+                                    dailyReadingStats = readingStatsRepository.load()
                                     selectedBookId = null
                                     snackbar.showSnackbar("Backup restored · ${result.books} books · ${result.folders} folders")
                                 }
@@ -421,6 +431,8 @@ fun GoodReaderApp() {
 private fun LibraryScreen(
     books: List<LibraryBook>,
     folders: List<LibraryFolder>,
+    dailyStats: DailyReadingStats,
+    onGoalChange: (Int) -> Unit,
     onImport: () -> Unit,
     onOpen: (LibraryBook) -> Unit,
     onCreateFolder: (String, Set<String>) -> String,
@@ -446,6 +458,8 @@ private fun LibraryScreen(
     var showManageFolder by remember { mutableStateOf(false) }
     var showDeleteFolderConfirm by remember { mutableStateOf(false) }
     var managedFolderName by remember { mutableStateOf("") }
+    var showGoalDialog by remember { mutableStateOf(false) }
+    var goalDraft by remember(dailyStats.goalMinutes) { mutableFloatStateOf(dailyStats.goalMinutes.toFloat()) }
 
     val folderBooks = selectedFolderId?.let { folderId -> books.filter { it.folderId == folderId } } ?: books
     val sortedFolderBooks = sortLibraryBooks(
@@ -541,6 +555,25 @@ private fun LibraryScreen(
                                 "${books.count { it.progress >= 0.99f }} FINISHED  ·  ${formatReadingTime(books.sumOf { it.totalReadingSeconds })} READ",
                                 fontSize = 10.sp, letterSpacing = 0.7.sp, color = Color(0xFFD4C8B6)
                             )
+                            Spacer(Modifier.height(13.dp))
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("DAILY GOAL", fontSize = 9.sp, letterSpacing = 1.2.sp, color = Color(0xFFC9B99F), fontWeight = FontWeight.Bold)
+                                    Text(
+                                        "${formatReadingTime(dailyStats.secondsToday)} / ${dailyStats.goalMinutes}m",
+                                        fontSize = 12.sp, color = Color(0xFFF8F3E9), fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                                TextButton(onClick = {
+                                    goalDraft = dailyStats.goalMinutes.toFloat()
+                                    showGoalDialog = true
+                                }) {
+                                    Text("EDIT", fontSize = 9.sp, color = Color(0xFFD4B78D), letterSpacing = 1.sp)
+                                }
+                            }
+                            Box(Modifier.fillMaxWidth().height(5.dp).clip(CircleShape).background(Color(0xFF46534D))) {
+                                Box(Modifier.fillMaxWidth(dailyStats.progress).height(5.dp).clip(CircleShape).background(Color(0xFFD4B78D)))
+                            }
                         }
                         Text(books.size.toString().padStart(2, '0'), fontSize = 42.sp, color = Color(0xFFD4B78D), fontWeight = FontWeight.Light)
                     }
@@ -851,6 +884,33 @@ private fun LibraryScreen(
                 }) { Text("Delete folder", color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = { TextButton(onClick = { showDeleteFolderConfirm = false }) { Text("Cancel") } },
+        )
+    }
+
+    if (showGoalDialog) {
+        AlertDialog(
+            onDismissRequest = { showGoalDialog = false },
+            title = { Text("Daily reading goal") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                    Text("Choose how many minutes you would like to read each day.", color = Color(0xFF77766F), fontSize = 13.sp)
+                    Text("${goalDraft.roundToInt()} minutes per day", color = BrandInk, fontWeight = FontWeight.SemiBold)
+                    Slider(
+                        value = goalDraft,
+                        onValueChange = { goalDraft = it },
+                        valueRange = 10f..240f,
+                        steps = 45,
+                    )
+                    Text("Your goal resets automatically at local midnight. Only foreground reading time counts.", color = Color(0xFF88847C), fontSize = 11.sp)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    onGoalChange(goalDraft.roundToInt())
+                    showGoalDialog = false
+                }) { Text("Save goal") }
+            },
+            dismissButton = { TextButton(onClick = { showGoalDialog = false }) { Text("Cancel") } },
         )
     }
 }
