@@ -7,6 +7,7 @@ import android.graphics.Bitmap
 import android.graphics.Typeface
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
+import androidx.documentfile.provider.DocumentFile
 import android.os.ParcelFileDescriptor
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
@@ -159,6 +160,40 @@ fun GoodReaderApp() {
         }
     }
 
+    fun addFolderBooks(treeUri: Uri) {
+        val found = scanSupportedDocuments(context, DocumentFile.fromTreeUri(context, treeUri))
+        var updated = library
+        found.forEach { updated = repository.addOrTouch(it) }
+        library = updated
+        if (found.isEmpty()) {
+            snackbar.showSnackbar("No supported books were found in that folder.")
+        } else {
+            snackbar.showSnackbar("Library scanned: ${found.size} supported file(s) added or updated.")
+        }
+    }
+
+    val savedFolder = remember(context) {
+        context.getSharedPreferences("goodreader_library", Context.MODE_PRIVATE).getString("library_folder_uri", null)
+    }
+    LaunchedEffect(savedFolder) {
+        savedFolder?.let { stored -> runCatching { addFolderBooks(Uri.parse(stored)) } }
+    }
+
+    val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { treeUri: Uri? ->
+        if (treeUri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    treeUri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+                context.getSharedPreferences("goodreader_library", Context.MODE_PRIVATE)
+                    .edit().putString("library_folder_uri", treeUri.toString()).apply()
+                addFolderBooks(treeUri)
+            }.onFailure { error ->
+                snackbar.showSnackbar(error.message ?: "Could not access this folder.")
+            }
+        }
+    }
+
     val documentPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) {
             runCatching {
@@ -189,6 +224,7 @@ fun GoodReaderApp() {
                 LibraryScreen(
                     books = library,
                     onImport = { documentPicker.launch(arrayOf("*/*")) },
+                    onImportFolder = { folderPicker.launch(null) },
                     onOpen = { book -> selectedBookId = book.id },
                     onRemove = { book -> library = repository.remove(book.id) },
                     snackbarHostState = snackbar,
@@ -220,6 +256,7 @@ fun GoodReaderApp() {
 private fun LibraryScreen(
     books: List<LibraryBook>,
     onImport: () -> Unit,
+    onImportFolder: () -> Unit,
     onOpen: (LibraryBook) -> Unit,
     onRemove: (LibraryBook) -> Unit,
     snackbarHostState: SnackbarHostState,
@@ -248,6 +285,11 @@ private fun LibraryScreen(
                     Spacer(Modifier.height(5.dp))
                     Text("Your library", fontSize = 30.sp, fontWeight = FontWeight.Bold, color = BrandInk)
                     Text("A little more room for good books.", fontSize = 13.sp, color = Color(0xFF77766F))
+                    Spacer(Modifier.height(9.dp))
+                    OutlinedButton(onClick = onImportFolder, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        shape = RoundedCornerShape(12.dp)) {
+                        Text("SCAN A FOLDER", fontSize = 10.sp, letterSpacing = 0.8.sp)
+                    }
                 }
                 Box(Modifier.size(52.dp).clip(RoundedCornerShape(17.dp)).background(BrandInk), contentAlignment = Alignment.Center) {
                     Icon(Icons.Filled.MenuBook, contentDescription = "GoodReader", tint = Color(0xFFF5EFE4), modifier = Modifier.size(27.dp))
@@ -1000,4 +1042,38 @@ private fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.findActivity()
     else -> null
+}
+
+
+/** Recursively indexes supported documents from a user-granted Storage Access Framework folder. */
+private fun scanSupportedDocuments(context: Context, root: DocumentFile?): List<LibraryBook> {
+    if (root == null || !root.exists() || !root.isDirectory) return emptyList()
+    val supported = setOf("pdf", "epub", "txt", "md", "docx", "odt", "fb2", "html", "htm", "rtf")
+    val results = mutableListOf<LibraryBook>()
+    val pending = ArrayDeque<DocumentFile>()
+    pending.add(root)
+    var visited = 0
+    while (pending.isNotEmpty() && visited < 5000) {
+        val directory = pending.removeFirst()
+        val children = runCatching { directory.listFiles() }.getOrDefault(emptyArray())
+        for (child in children) {
+            visited++
+            if (visited >= 5000) break
+            if (child.isDirectory) {
+                pending.add(child)
+            } else if (child.isFile) {
+                val name = child.name ?: continue
+                val extension = name.substringAfterLast('.', "").lowercase()
+                if (extension in supported) {
+                    results += LibraryBook(
+                        uri = child.uri.toString(),
+                        title = name.substringBeforeLast('.', name),
+                        format = extension,
+                        lastOpened = child.lastModified().takeIf { it > 0L } ?: System.currentTimeMillis(),
+                    )
+                }
+            }
+        }
+    }
+    return results
 }
