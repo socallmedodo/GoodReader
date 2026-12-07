@@ -482,7 +482,8 @@ private fun ReaderScreen(
                 val sourceName = uri.displayName(context)?.substringAfterLast('/') ?: "custom-font.ttf"
                 val extension = sourceName.substringAfterLast('.', "ttf").lowercase()
                 require(extension in setOf("ttf", "otf")) { "Only TTF and OTF fonts are supported." }
-                val target = java.io.File(fontDir, "goodreader-font.$extension")
+                val fontRole = if (fontPickerTarget == "persian") "persian" else "english"
+                val target = java.io.File(fontDir, "goodreader-$fontRole-font.$extension")
                 val input = context.contentResolver.openInputStream(uri) ?: error("Could not open font file.")
                 input.use { source -> target.outputStream().use { output -> source.copyTo(output) } }
                 Typeface.createFromFile(target)
