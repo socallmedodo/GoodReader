@@ -175,6 +175,7 @@ import com.goodreader.app.data.LibraryBackupManager
 import com.goodreader.app.data.HighlightsExporter
 import com.goodreader.app.data.displayName
 import com.goodreader.app.model.LibraryBook
+import com.goodreader.app.model.BookNote
 import com.goodreader.app.model.LibraryFolder
 import com.goodreader.app.model.LibrarySortOrder
 import com.goodreader.app.model.formatReadingTime
@@ -216,6 +217,7 @@ fun GoodReaderApp() {
     val snackbar = remember { SnackbarHostState() }
     val libraryScope = rememberCoroutineScope()
     var pendingHighlightsMarkdown by remember { mutableStateOf<String?>(null) }
+    var pendingNoteJump by remember { mutableStateOf<Pair<String, Int>?>(null) }
     var pendingRestoreUri by remember { mutableStateOf<Uri?>(null) }
     var showRestoreConfirmation by remember { mutableStateOf(false) }
 
@@ -355,6 +357,15 @@ fun GoodReaderApp() {
                                 .onFailure { error -> snackbar.showSnackbar(error.message ?: "Could not prepare highlights.") }
                         }
                     },
+                    onOpenNote = { book, note ->
+                        pendingNoteJump = book.id to note.start
+                        selectedBookId = book.id
+                    },
+                    onDeleteNote = { bookId, noteId ->
+                        library = repository.update(bookId) { current ->
+                            current.copy(notes = current.notes.filterNot { it.id == noteId })
+                        }
+                    },
                     snackbarHostState = snackbar,
                 )
             } else {
@@ -364,7 +375,14 @@ fun GoodReaderApp() {
                     loading = loading,
                     settings = settings,
                     onSettingsChange = { settings = it },
-                    onBack = { selectedBookId = null },
+                    onBack = { selectedBookId = null; pendingNoteJump = null },
+                    initialJumpOffset = pendingNoteJump?.takeIf { it.first == activeBook.id }?.second,
+                    onInitialJumpHandled = { pendingNoteJump = null },
+                    onSaveNote = { note ->
+                        library = repository.update(activeBook.id) { current ->
+                            current.copy(notes = (current.notes.filterNot { it.id == note.id } + note).sortedByDescending { it.createdAt })
+                        }
+                    },
                     onProgress = { progress ->
                         library = repository.update(activeBook.id) { it.copy(progress = progress, lastOpened = System.currentTimeMillis()) }
                     },
@@ -443,6 +461,8 @@ private fun LibraryScreen(
     onBackup: () -> Unit,
     onRestore: () -> Unit,
     onExportHighlights: (Set<String>) -> Unit,
+    onOpenNote: (LibraryBook, BookNote) -> Unit,
+    onDeleteNote: (String, String) -> Unit,
     snackbarHostState: SnackbarHostState,
 ) {
     val context = LocalContext.current
@@ -458,6 +478,7 @@ private fun LibraryScreen(
     var showManageFolder by remember { mutableStateOf(false) }
     var showDeleteFolderConfirm by remember { mutableStateOf(false) }
     var managedFolderName by remember { mutableStateOf("") }
+    var showNotesArchive by remember { mutableStateOf(false) }
     var showGoalDialog by remember { mutableStateOf(false) }
     var goalDraft by remember(dailyStats.goalMinutes) { mutableFloatStateOf(dailyStats.goalMinutes.toFloat()) }
 
@@ -474,6 +495,8 @@ private fun LibraryScreen(
         it.title.contains(query, ignoreCase = true) || it.format.contains(query, ignoreCase = true)
     }
     val recentBook = folderBooks.maxByOrNull { it.lastOpened }
+    val noteEntries = books.flatMap { book -> book.notes.map { note -> book to note } }
+        .sortedByDescending { it.second.createdAt }
 
     LaunchedEffect(selectedFolderId) {
         selectedBookIds = emptySet()
@@ -520,6 +543,7 @@ private fun LibraryScreen(
                     }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                         Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            TextButton(onClick = { showNotesArchive = true }) { Text("NOTES · ${noteEntries.size}", fontSize = 9.sp, letterSpacing = 0.8.sp) }
                             TextButton(onClick = onBackup) { Text("BACK UP", fontSize = 9.sp, letterSpacing = 0.8.sp) }
                             TextButton(onClick = onRestore) { Text("RESTORE", fontSize = 9.sp, letterSpacing = 0.8.sp) }
                         }
@@ -884,6 +908,49 @@ private fun LibraryScreen(
                 }) { Text("Delete folder", color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = { TextButton(onClick = { showDeleteFolderConfirm = false }) { Text("Cancel") } },
+        )
+    }
+
+    if (showNotesArchive) {
+        AlertDialog(
+            onDismissRequest = { showNotesArchive = false },
+            title = { Text("Reading notes · ${noteEntries.size}") },
+            text = {
+                if (noteEntries.isEmpty()) {
+                    Text("Notes you save while reading will appear here.", color = Color(0xFF77766F), fontSize = 13.sp)
+                } else {
+                    LazyColumn(
+                        Modifier.height(420.dp),
+                        verticalArrangement = Arrangement.spacedBy(9.dp),
+                    ) {
+                        items(noteEntries, key = { "${it.first.id}:${it.second.id}" }) { (book, note) ->
+                            Card(
+                                Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(14.dp),
+                                colors = CardDefaults.cardColors(containerColor = Color(0xFFF7F4EE)),
+                            ) {
+                                Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(book.title, fontSize = 11.sp, color = BrandAccent, fontWeight = FontWeight.SemiBold)
+                                    if (note.quote.isNotBlank()) {
+                                        Text("“${note.quote}”", fontSize = 12.sp, color = BrandInk, fontWeight = FontWeight.Medium, maxLines = 3)
+                                    }
+                                    Text(note.text, fontSize = 13.sp, color = BrandInk, lineHeight = 18.sp)
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                        TextButton(onClick = { onDeleteNote(book.id, note.id) }) {
+                                            Text("Delete", color = MaterialTheme.colorScheme.error, fontSize = 11.sp)
+                                        }
+                                        TextButton(onClick = {
+                                            showNotesArchive = false
+                                            onOpenNote(book, note)
+                                        }) { Text("Open in book", fontSize = 11.sp) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showNotesArchive = false }) { Text("Done") } },
         )
     }
 
