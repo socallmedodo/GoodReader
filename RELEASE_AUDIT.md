@@ -24,7 +24,7 @@ This audit reflects source inspection. It does not claim that every device-speci
 
 - Pagination runs on `Dispatchers.Default` instead of synchronously in the composable, reducing the risk of UI stalls for long texts.
 - Foreground reading time is persisted in the book model and a configurable daily goal is tracked separately. The daily counter rolls over at local midnight and pauses when the app is backgrounded.
-- Library sorting supports recent activity, title and reading progress.
+- Library sorting supports recent activity, title, author and reading progress; users can edit titles and author names even when source metadata is missing.
 - Folders can be renamed and deleted; deleting a folder returns its books to the root library rather than deleting them.
 - Saved bookmark actions include jump, update and remove.
 - In-book search supports Find Next, wrap-around and explicit no-result feedback.
@@ -60,7 +60,7 @@ The CI result and uploaded APK should be checked for the latest branch commit be
 ## Manual release checklist
 
 - [ ] Install the candidate over the existing GoodReader installation; verify no data loss.
-- [ ] Import one PDF, EPUB, DOCX and TXT from different Android document providers.
+- [ ] Import one PDF, EPUB, DOCX and TXT from different Android document providers; edit titles/authors and verify author search and sorting.
 - [ ] Confirm unsupported file extensions are rejected with a clear message.
 - [ ] Open a large EPUB/TXT and verify the UI remains responsive while pagination runs.
 - [ ] Test Arabic/Persian RTL, mixed Persian/Latin paragraphs, punctuation and custom fonts.
