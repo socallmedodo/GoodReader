@@ -1114,8 +1114,8 @@ private fun ReaderScreen(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
-    LaunchedEffect(book.id, isReadingForeground) {
-        if (!isReadingForeground) return@LaunchedEffect
+    LaunchedEffect(book.id, isReadingForeground, loading, content?.text) {
+        if (!isReadingForeground || loading || content == null) return@LaunchedEffect
         var lastCommit = SystemClock.elapsedRealtime()
         try {
             while (true) {
