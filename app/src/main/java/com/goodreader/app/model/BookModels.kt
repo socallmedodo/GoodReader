@@ -16,6 +16,7 @@ data class LibraryBook(
     val bookmarkLocation: Float = 0f,
     val highlights: List<HighlightRange> = emptyList(),
     val folderId: String? = null,
+    val totalReadingSeconds: Long = 0L,
 )
 
 /** A user-created folder in the local library. */
@@ -79,6 +80,7 @@ object ModelJson {
                 put("bookmarked", book.bookmarked)
                 put("bookmarkLocation", book.bookmarkLocation.toDouble())
                 put("folderId", book.folderId)
+                put("totalReadingSeconds", book.totalReadingSeconds.coerceAtLeast(0L))
                 put("highlights", JSONArray().apply {
                     book.highlights.forEach { range ->
                         put(JSONObject().apply { put("start", range.start); put("end", range.end); put("color", range.color) })
@@ -106,6 +108,7 @@ object ModelJson {
                             bookmarked = item.optBoolean("bookmarked", false),
                             bookmarkLocation = item.optDouble("bookmarkLocation", 0.0).toFloat().coerceIn(0f, 1f),
                             folderId = item.optString("folderId").takeIf { it.isNotBlank() && it != "null" },
+                            totalReadingSeconds = item.optLong("totalReadingSeconds", 0L).coerceAtLeast(0L),
                             highlights = item.optJSONArray("highlights")?.let { ranges ->
                                 buildList {
                                     for (j in 0 until ranges.length()) {
