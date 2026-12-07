@@ -17,10 +17,18 @@ class BookRepository(context: Context) {
         val existingIndex = current.indexOfFirst { it.uri == book.uri }
         if (existingIndex >= 0) {
             val old = current.removeAt(existingIndex)
-            current.add(book.copy(id = old.id, progress = old.progress,
-                bookmarked = old.bookmarked, bookmarkLocation = old.bookmarkLocation,
-                highlights = old.highlights, folderId = book.folderId ?: old.folderId,
-                totalReadingSeconds = old.totalReadingSeconds, notes = old.notes))
+            current.add(book.copy(
+                id = old.id,
+                title = old.title,
+                author = old.author.ifBlank { book.author },
+                progress = old.progress,
+                bookmarked = old.bookmarked,
+                bookmarkLocation = old.bookmarkLocation,
+                highlights = old.highlights,
+                folderId = book.folderId ?: old.folderId,
+                totalReadingSeconds = old.totalReadingSeconds,
+                notes = old.notes,
+            ))
         } else {
             current.add(book)
         }
