@@ -97,7 +97,7 @@ export default {
     const chatAnswer = typeof messageContent === "string"
       ? messageContent
       : Array.isArray(messageContent)
-        ? messageContent.map((part) => typeof part?.text === "string" ? part.text : "").join("\\n")
+        ? messageContent.map((part) => typeof part?.text === "string" ? part.text : "").join("\n")
         : "";
     const answer = (
       typeof result?.response === "string" ? result.response :
