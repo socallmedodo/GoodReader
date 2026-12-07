@@ -35,7 +35,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.text.selection.Selection
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -53,6 +52,7 @@ import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.FormatQuote
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -438,12 +438,13 @@ private fun ReaderScreen(
     var showSettings by remember { mutableStateOf(false) }
     var showSearch by remember { mutableStateOf(false) }
     var showContents by remember { mutableStateOf(false) }
+    var showQuoteDialog by remember { mutableStateOf(false) }
+    var quoteDraft by remember(book.id) { mutableStateOf("") }
     var searchText by remember { mutableStateOf("") }
     var jumpOffset by remember(book.id) { mutableIntStateOf(-1) }
     var currentProgress by remember(book.id) { mutableFloatStateOf(book.progress) }
     var seekProgress by remember(book.id) { mutableFloatStateOf(book.progress) }
     var seekVersion by remember(book.id) { mutableIntStateOf(0) }
-    var selectedRange by remember(book.id) { mutableStateOf<Pair<Int, Int>?>(null) }
     val colors = readerColors(settings)
     val context = LocalContext.current
     val view = LocalView.current
@@ -525,6 +526,9 @@ private fun ReaderScreen(
                     IconButton(onClick = { showSearch = true }, enabled = content?.text?.isNotEmpty() == true) {
                         Icon(Icons.Default.Search, contentDescription = "Search", tint = colors.foreground)
                     }
+                    IconButton(onClick = { quoteDraft = ""; showQuoteDialog = true }, enabled = content?.text?.isNotEmpty() == true) {
+                        Icon(Icons.Default.FormatQuote, contentDescription = "Create a quote", tint = BrandAccent)
+                    }
                     IconButton(onClick = { onBookmark(currentProgress) }) {
                         Icon(if (book.bookmarked) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
                             contentDescription = "Bookmark", tint = BrandAccent)
@@ -581,33 +585,49 @@ private fun ReaderScreen(
                     seekVersion = seekVersion,
                     onProgress = { currentProgress = it; onProgress(it) },
                     highlights = book.highlights,
-                    onSelection = { start, end -> selectedRange = if (start >= 0 && end > start) start to end else null },
                 )
             }
-            selectedRange?.let { range ->
-                val quote = content?.text?.substring(range.first.coerceIn(0, content.text.length), range.second.coerceIn(0, content.text.length)).orEmpty()
-                if (quote.isNotBlank()) {
-                    Surface(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(12.dp),
-                        shape = RoundedCornerShape(18.dp), color = BrandInk, shadowElevation = 9.dp) {
-                        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("TEXT SELECTED", color = Color(0xFFD4B78D), fontSize = 10.sp, letterSpacing = 1.sp)
-                            TextButton(onClick = {
-                                onHighlight(range.first, range.second)
-                                selectedRange = null
-                            }) { Text("Highlight", color = Color.White) }
-                            TextButton(onClick = {
-                                val send = Intent(Intent.ACTION_SEND).apply {
-                                    type = "text/plain"
-                                    putExtra(Intent.EXTRA_TEXT, "“$quote”\n\n— ${book.title}")
-                                }
-                                context.startActivity(Intent.createChooser(send, "Share quote"))
-                            }) { Text("Share quote", color = Color(0xFFD4B78D)) }
-                        }
-                    }
-                }
-            }
         }
+    }
+
+    if (showQuoteDialog && content != null) {
+        AlertDialog(
+            onDismissRequest = { showQuoteDialog = false },
+            title = { Text("Create a quote") },
+            text = {
+                Column {
+                    Text("Select a passage in the book, copy it, then paste it here.", fontSize = 12.sp, color = colors.secondary)
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedTextField(value = quoteDraft, onValueChange = { quoteDraft = it },
+                        placeholder = { Text("Paste your selected passage") }, minLines = 3, maxLines = 6)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val start = content.text.indexOf(quoteDraft.trim())
+                    if (quoteDraft.isNotBlank() && start >= 0) {
+                        onHighlight(start, start + quoteDraft.trim().length)
+                    }
+                    if (quoteDraft.isNotBlank()) {
+                        val send = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_TEXT, "“${quoteDraft.trim()}”\n\n— ${book.title}")
+                        }
+                        context.startActivity(Intent.createChooser(send, "Share quote"))
+                    }
+                    showQuoteDialog = false
+                }, enabled = quoteDraft.isNotBlank()) { Text("Share quote") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    val start = content.text.indexOf(quoteDraft.trim())
+                    if (quoteDraft.isNotBlank() && start >= 0) {
+                        onHighlight(start, start + quoteDraft.trim().length)
+                    }
+                    showQuoteDialog = false
+                }) { Text("Highlight") }
+            },
+        )
     }
 
     if (showSettings) {
@@ -672,10 +692,8 @@ private fun TextReader(
     seekVersion: Int,
     onProgress: (Float) -> Unit,
     highlights: List<HighlightRange>,
-    onSelection: (Int, Int) -> Unit,
 ) {
     val configuration = LocalConfiguration.current
-    var selection by remember(content.text) { mutableStateOf<Selection?>(null) }
     val pages = remember(content.text, settings.fontSize, settings.pageMargin, configuration.screenWidthDp, configuration.screenHeightDp) {
         paginateText(content.text, settings.fontSize, settings.pageMargin, configuration.screenWidthDp, configuration.screenHeightDp)
     }
@@ -771,18 +789,7 @@ private fun TextReader(
                     elevation = CardDefaults.cardElevation(defaultElevation = 5.dp)) {
                     Column(Modifier.fillMaxSize().padding(horizontal = settings.pageMargin.dp, vertical = 28.dp)) {
                         val currentPage = pages.getOrNull(page)
-                        androidx.compose.foundation.text.selection.SelectionContainer(
-                            selection = selection,
-                            onSelectionChange = { next ->
-                                selection = next
-                                if (next == null || currentPage == null) onSelection(-1, -1)
-                                else {
-                                    val a = minOf(next.start.offset, next.end.offset)
-                                    val b = maxOf(next.start.offset, next.end.offset)
-                                    onSelection(currentPage.start + a, currentPage.start + b)
-                                }
-                            },
-                        ) {
+                        androidx.compose.foundation.text.selection.SelectionContainer {
                             Text(highlightedText(currentPage?.text.orEmpty(), highlights, currentPage?.start ?: 0),
                                 style = textStyle, modifier = Modifier.fillMaxWidth())
                         }
@@ -801,14 +808,7 @@ private fun TextReader(
             start = settings.pageMargin.dp, end = settings.pageMargin.dp, top = 30.dp, bottom = 36.dp,
         )) {
             item {
-                androidx.compose.foundation.text.selection.SelectionContainer(
-                    selection = selection,
-                    onSelectionChange = { next ->
-                        selection = next
-                        if (next == null) onSelection(-1, -1)
-                        else onSelection(minOf(next.start.offset, next.end.offset), maxOf(next.start.offset, next.end.offset))
-                    },
-                ) {
+                androidx.compose.foundation.text.selection.SelectionContainer {
                     Text(highlightedText(content.text, highlights, 0), style = textStyle, modifier = Modifier.fillMaxWidth())
                 }
             }
