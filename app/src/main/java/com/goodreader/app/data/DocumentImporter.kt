@@ -104,7 +104,7 @@ object DocumentImporter {
             if (chapter.text.isNotBlank()) {
                 val heading = cleanChapterTitle(
                     tocTitles[path]
-                        ?: Regex("<(?:h1|h2|title)[^>]*>(.*?)</(?:h1|h2|title)>",
+                        ?: Regex("<(?:h1|h2|h3)[^>]*>(.*?)</(?:h1|h2|h3)>",
                             setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
                             .find(html)?.groupValues?.getOrNull(1).orEmpty(),
                     index + 1,
