@@ -972,7 +972,8 @@ private fun TextReader(
         if (activeSelection != null && selectedQuote.isNotBlank()) {
             Surface(
                 modifier = Modifier.align(Alignment.BottomCenter).padding(
-                    horizontal = 10.dp,
+                    start = 10.dp,
+                    end = 10.dp,
                     bottom = if (settings.mode == ReaderMode.PAGE) 50.dp else 10.dp,
                     top = 10.dp,
                 ),
