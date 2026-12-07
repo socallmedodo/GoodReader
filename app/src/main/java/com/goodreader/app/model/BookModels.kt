@@ -17,12 +17,22 @@ data class LibraryBook(
     val highlights: List<HighlightRange> = emptyList(),
     val folderId: String? = null,
     val totalReadingSeconds: Long = 0L,
+    val notes: List<BookNote> = emptyList(),
 )
 
 /** A user-created folder in the local library. */
 data class LibraryFolder(
     val id: String = UUID.randomUUID().toString(),
     val name: String,
+)
+
+data class BookNote(
+    val id: String = UUID.randomUUID().toString(),
+    val start: Int,
+    val end: Int,
+    val quote: String,
+    val text: String,
+    val createdAt: Long = System.currentTimeMillis(),
 )
 
 data class HighlightRange(
@@ -81,6 +91,18 @@ object ModelJson {
                 put("bookmarkLocation", book.bookmarkLocation.toDouble())
                 put("folderId", book.folderId)
                 put("totalReadingSeconds", book.totalReadingSeconds.coerceAtLeast(0L))
+                put("notes", JSONArray().apply {
+                    book.notes.forEach { note ->
+                        put(JSONObject().apply {
+                            put("id", note.id)
+                            put("start", note.start)
+                            put("end", note.end)
+                            put("quote", note.quote)
+                            put("text", note.text)
+                            put("createdAt", note.createdAt)
+                        })
+                    }
+                })
                 put("highlights", JSONArray().apply {
                     book.highlights.forEach { range ->
                         put(JSONObject().apply { put("start", range.start); put("end", range.end); put("color", range.color) })
@@ -109,6 +131,28 @@ object ModelJson {
                             bookmarkLocation = item.optDouble("bookmarkLocation", 0.0).toFloat().coerceIn(0f, 1f),
                             folderId = item.optString("folderId").takeIf { it.isNotBlank() && it != "null" },
                             totalReadingSeconds = item.optLong("totalReadingSeconds", 0L).coerceAtLeast(0L),
+                            notes = item.optJSONArray("notes")?.let { savedNotes ->
+                                buildList {
+                                    for (j in 0 until savedNotes.length()) {
+                                        val savedNote = savedNotes.optJSONObject(j) ?: continue
+                                        val start = savedNote.optInt("start", -1)
+                                        val end = savedNote.optInt("end", -1)
+                                        val noteText = savedNote.optString("text").trim()
+                                        if (start >= 0 && end > start && noteText.isNotBlank()) {
+                                            add(
+                                                BookNote(
+                                                    id = savedNote.optString("id").ifBlank { UUID.randomUUID().toString() },
+                                                    start = start,
+                                                    end = end,
+                                                    quote = savedNote.optString("quote"),
+                                                    text = noteText,
+                                                    createdAt = savedNote.optLong("createdAt", 0L),
+                                                )
+                                            )
+                                        }
+                                    }
+                                }
+                            }.orEmpty(),
                             highlights = item.optJSONArray("highlights")?.let { ranges ->
                                 buildList {
                                     for (j in 0 until ranges.length()) {
