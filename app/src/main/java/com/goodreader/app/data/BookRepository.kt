@@ -20,7 +20,7 @@ class BookRepository(context: Context) {
             current.add(book.copy(id = old.id, progress = old.progress,
                 bookmarked = old.bookmarked, bookmarkLocation = old.bookmarkLocation,
                 highlights = old.highlights, folderId = book.folderId ?: old.folderId,
-                totalReadingSeconds = old.totalReadingSeconds))
+                totalReadingSeconds = old.totalReadingSeconds, notes = old.notes))
         } else {
             current.add(book)
         }
