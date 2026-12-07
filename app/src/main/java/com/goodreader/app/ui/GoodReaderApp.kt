@@ -166,9 +166,9 @@ fun GoodReaderApp() {
         found.forEach { updated = repository.addOrTouch(it) }
         library = updated
         if (found.isEmpty()) {
-            snackbar.showSnackbar("No supported books were found in that folder.")
+            android.widget.Toast.makeText(context, "No supported books were found in that folder.", android.widget.Toast.LENGTH_LONG).show()
         } else {
-            snackbar.showSnackbar("Library scanned: ${found.size} supported file(s) added or updated.")
+            android.widget.Toast.makeText(context, "Library scanned: ${found.size} supported file(s) added or updated.", android.widget.Toast.LENGTH_LONG).show()
         }
     }
 
@@ -189,7 +189,7 @@ fun GoodReaderApp() {
                     .edit().putString("library_folder_uri", treeUri.toString()).apply()
                 addFolderBooks(treeUri)
             }.onFailure { error ->
-                snackbar.showSnackbar(error.message ?: "Could not access this folder.")
+                android.widget.Toast.makeText(context, error.message ?: "Could not access this folder.", android.widget.Toast.LENGTH_LONG).show()
             }
         }
     }
