@@ -817,6 +817,248 @@ private fun ReaderScreen(
 }
 
 @Composable
+private fun QuoteEditorDialog(
+    initialQuote: String,
+    initialSource: String,
+    onDismiss: () -> Unit,
+    onShare: (String, String, Int, String, Float, List<QuoteHighlightStroke>) -> Unit,
+) {
+    var quote by remember(initialQuote) { mutableStateOf(initialQuote) }
+    var source by remember(initialSource) { mutableStateOf(initialSource) }
+    var background by remember { mutableIntStateOf(0xFFF1EBDD.toInt()) }
+    var font by remember { mutableStateOf("serif") }
+    var fontSize by remember { mutableFloatStateOf(57f) }
+    var highlighterEnabled by remember { mutableStateOf(false) }
+    var brushColor by remember { mutableIntStateOf(0xFFFFD75E.toInt()) }
+    var brushWidth by remember { mutableFloatStateOf(0.014f) }
+    val strokes = remember(initialQuote, initialSource) { mutableStateListOf<QuoteHighlightStroke>() }
+    var activeStroke by remember { mutableStateOf<QuoteHighlightStroke?>(null) }
+
+    val backgrounds = listOf(
+        "Paper" to 0xFFF1EBDD.toInt(),
+        "Ivory" to 0xFFF8F5EC.toInt(),
+        "Rose" to 0xFFEEDBDD.toInt(),
+        "Olive" to 0xFF526252.toInt(),
+        "Night" to 0xFF202824.toInt(),
+    )
+    val highlightColors = listOf(
+        0xFFFFD75E.toInt(),
+        0xFF9ED9A8.toInt(),
+        0xFF87C8E8.toInt(),
+        0xFFE8A9C3.toInt(),
+    )
+
+    val preview = remember(quote, source, background, font, fontSize) {
+        renderQuoteStory(
+            rawQuote = quote.ifBlank { "A passage worth keeping." },
+            source = source,
+            backgroundColor = background,
+            fontStyle = font,
+            fontSize = fontSize,
+        )
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = AppBackground,
+            shape = RoundedCornerShape(0.dp),
+        ) {
+            Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp)) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column {
+                        Text("QUOTE EDITOR", fontSize = 10.sp, letterSpacing = 1.8.sp, color = BrandAccent, fontWeight = FontWeight.Bold)
+                        Text("Instagram Story", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = BrandInk)
+                    }
+                    TextButton(onClick = onDismiss) { Text("Close") }
+                }
+
+                Spacer(Modifier.height(8.dp))
+                Box(Modifier.fillMaxWidth().height(292.dp), contentAlignment = Alignment.Center) {
+                    Image(
+                        bitmap = preview.asImageBitmap(),
+                        contentDescription = "Instagram story preview",
+                        modifier = Modifier.fillMaxHeight().aspectRatio(9f / 16f).clip(RoundedCornerShape(14.dp)),
+                        contentScale = ContentScale.FillBounds,
+                    )
+                    val overlayModifier = if (highlighterEnabled) {
+                        Modifier.pointerInput(highlighterEnabled, brushColor, brushWidth) {
+                            detectDragGestures(
+                                onDragStart = { point ->
+                                    activeStroke = QuoteHighlightStroke(
+                                        color = brushColor,
+                                        width = brushWidth,
+                                        points = listOf(point.x / size.width, point.y / size.height).let { listOf(it) },
+                                    )
+                                },
+                                onDrag = { change, _ ->
+                                    change.consume()
+                                    val current = activeStroke ?: return@detectDragGestures
+                                    val point = change.position
+                                    activeStroke = current.copy(
+                                        points = current.points + (point.x / size.width to point.y / size.height),
+                                    )
+                                },
+                                onDragEnd = {
+                                    activeStroke?.let { strokes.add(it) }
+                                    activeStroke = null
+                                },
+                                onDragCancel = {
+                                    activeStroke = null
+                                },
+                            )
+                        }
+                    } else Modifier
+                    Box(Modifier.fillMaxHeight().aspectRatio(9f / 16f).then(overlayModifier)) {
+                        Canvas(Modifier.fillMaxSize()) {
+                            (strokes.toList() + listOfNotNull(activeStroke)).forEach { stroke ->
+                                val points = stroke.points
+                                if (points.size == 1) {
+                                    drawCircle(
+                                        color = Color(stroke.color),
+                                        radius = (stroke.width * size.width) / 2f,
+                                        center = Offset(points[0].first * size.width, points[0].second * size.height),
+                                    )
+                                } else {
+                                    points.zipWithNext().forEach { (start, end) ->
+                                        drawLine(
+                                            color = Color(stroke.color),
+                                            start = Offset(start.first * size.width, start.second * size.height),
+                                            end = Offset(end.first * size.width, end.second * size.height),
+                                            strokeWidth = (stroke.width * size.width).coerceAtLeast(2.dp.toPx()),
+                                            cap = StrokeCap.Round,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (highlighterEnabled) {
+                        Text(
+                            "DRAW ON THE STORY",
+                            modifier = Modifier.align(Alignment.TopCenter).padding(top = 8.dp)
+                                .clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.62f))
+                                .padding(horizontal = 10.dp, vertical = 5.dp),
+                            color = Color.White,
+                            fontSize = 9.sp,
+                            letterSpacing = 1.sp,
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(8.dp))
+                Column(
+                    Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(9.dp),
+                ) {
+                    OutlinedTextField(
+                        value = quote,
+                        onValueChange = { quote = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("Selected passage") },
+                        placeholder = { Text("Edit the passage for your story") },
+                        minLines = 3,
+                        maxLines = 6,
+                    )
+                    OutlinedTextField(
+                        value = source,
+                        onValueChange = { source = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        label = { Text("Book / source") },
+                    )
+
+                    Text("BACKGROUND", fontSize = 10.sp, letterSpacing = 1.3.sp, color = BrandAccent, fontWeight = FontWeight.Bold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        backgrounds.forEach { (label, color) ->
+                            FilterChip(
+                                selected = background == color,
+                                onClick = { background = color },
+                                label = { Text(label, fontSize = 10.sp) },
+                            )
+                        }
+                    }
+
+                    Text("FONT", fontSize = 10.sp, letterSpacing = 1.3.sp, color = BrandAccent, fontWeight = FontWeight.Bold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                        FilterChip(selected = font == "serif", onClick = { font = "serif" }, label = { Text("Serif") })
+                        FilterChip(selected = font == "sans", onClick = { font = "sans" }, label = { Text("Sans") })
+                        FilterChip(selected = font == "mono", onClick = { font = "mono" }, label = { Text("Mono") })
+                    }
+                    Text("TEXT SIZE · \${fontSize.toInt()}", fontSize = 11.sp, color = BrandInk, fontWeight = FontWeight.SemiBold)
+                    Slider(value = fontSize, onValueChange = { fontSize = it }, valueRange = 42f..76f)
+
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("STORY HIGHLIGHTER", fontSize = 10.sp, letterSpacing = 1.3.sp, color = BrandAccent, fontWeight = FontWeight.Bold)
+                            Text("Draw anywhere on the preview. These marks affect the shared image only.", fontSize = 10.sp, color = Color(0xFF77766F))
+                        }
+                        FilterChip(
+                            selected = highlighterEnabled,
+                            onClick = { highlighterEnabled = !highlighterEnabled; activeStroke = null },
+                            label = { Text(if (highlighterEnabled) "Drawing on" else "Draw") },
+                        )
+                    }
+
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        highlightColors.forEach { color ->
+                            Box(
+                                Modifier.size(27.dp).clip(CircleShape)
+                                    .background(Color(color))
+                                    .then(
+                                        if (brushColor == color) Modifier.padding(3.dp).background(Color.White, CircleShape)
+                                        else Modifier,
+                                    )
+                                    .clickable { brushColor = color },
+                            )
+                        }
+                        Spacer(Modifier.weight(1f))
+                        TextButton(onClick = { if (strokes.isNotEmpty()) strokes.removeAt(strokes.lastIndex) }) {
+                            Text("Undo")
+                        }
+                        TextButton(onClick = { strokes.clear(); activeStroke = null }) {
+                            Text("Clear marks")
+                        }
+                    }
+                    Text("BRUSH WIDTH", fontSize = 10.sp, color = BrandInk, fontWeight = FontWeight.SemiBold)
+                    Slider(value = brushWidth, onValueChange = { brushWidth = it }, valueRange = 0.006f..0.035f)
+                }
+
+                Spacer(Modifier.height(8.dp))
+                Button(
+                    onClick = {
+                        onShare(
+                            quote.ifBlank { "A passage worth keeping." },
+                            source,
+                            background,
+                            font,
+                            fontSize,
+                            strokes.toList() + listOfNotNull(activeStroke),
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    enabled = quote.isNotBlank(),
+                ) {
+                    Text("Share to Instagram Story")
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun TextReader(
     content: LoadedBook,
     settings: ReaderSettings,
