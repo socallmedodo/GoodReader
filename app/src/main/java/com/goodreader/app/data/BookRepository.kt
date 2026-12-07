@@ -3,6 +3,7 @@ package com.goodreader.app.data
 import android.content.Context
 import android.net.Uri
 import com.goodreader.app.model.LibraryBook
+import com.goodreader.app.model.LibraryFolder
 import com.goodreader.app.model.ModelJson
 
 class BookRepository(context: Context) {
