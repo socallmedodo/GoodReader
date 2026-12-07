@@ -129,11 +129,17 @@ object DocumentImporter {
         val links = mutableListOf<RawBookLink>()
         data class ActiveLink(val start: Int, val href: String, val footnote: Boolean)
         var active: ActiveLink? = null
+        var skipDepth = 0
         Regex("<[^>]+>|[^<]+").findAll(html).forEach { match ->
             val token = match.value
             if (token.startsWith("<")) {
                 val closing = token.startsWith("</")
                 val name = Regex("^</?([a-zA-Z0-9:_-]+)").find(token)?.groupValues?.getOrNull(1)?.lowercase().orEmpty()
+                if (name in setOf("script", "style", "head", "noscript")) {
+                    if (closing) skipDepth = (skipDepth - 1).coerceAtLeast(0) else if (!token.endsWith("/>")) skipDepth++
+                    return@forEach
+                }
+                if (skipDepth > 0) return@forEach
                 if (!closing) {
                     val id = attr(token, "id") ?: if (name == "a") attr(token, "name") else null
                     if (!id.isNullOrBlank()) anchors[id] = text.length
@@ -156,10 +162,10 @@ object DocumentImporter {
                     }
                 }
             } else {
-                val visible = decodeEntities(token).replace('\\u00A0', ' ')
+                val visible = decodeEntities(token).replace(160.toChar(), ' ')
                 val normalized = visible.replace(Regex("[\\t\\r\\n ]+"), " ")
                 if (normalized.isNotBlank()) {
-                    if (text.isNotEmpty() && text.last() != ' ' && text.last() != '\\n' && normalized.first() != ' ') text.append(' ')
+                    if (text.isNotEmpty() && text.last() != ' ' && text.last() != 10.toChar() && normalized.first() != ' ') text.append(' ')
                     text.append(normalized)
                 }
             }
@@ -180,7 +186,7 @@ object DocumentImporter {
         for (i in target.length - 1 downTo 0) {
             if (target[i] == '\\n') existing++ else break
         }
-        repeat((wanted - existing).coerceAtLeast(0)) { target.append('\\n') }
+        repeat((wanted - existing).coerceAtLeast(0)) { target.append(10.toChar()) }
     }
 
     private fun parseDocx(bytes: ByteArray): String {
