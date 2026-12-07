@@ -20,6 +20,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,6 +37,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.foundation.pager.HorizontalPager
@@ -128,6 +130,7 @@ import com.goodreader.app.data.DocumentImporter
 import com.goodreader.app.data.displayName
 import com.goodreader.app.model.LibraryBook
 import com.goodreader.app.model.HighlightRange
+import com.goodreader.app.model.BookLink
 import com.goodreader.app.model.LoadedBook
 import com.goodreader.app.model.ReaderMode
 import com.goodreader.app.model.ReaderPalette
@@ -440,6 +443,8 @@ private fun ReaderScreen(
     var showContents by remember { mutableStateOf(false) }
     var showQuoteDialog by remember { mutableStateOf(false) }
     var quoteDraft by remember(book.id) { mutableStateOf("") }
+    var showFootnote by remember { mutableStateOf(false) }
+    var footnoteDraft by remember { mutableStateOf("") }
     var searchText by remember { mutableStateOf("") }
     var jumpOffset by remember(book.id) { mutableIntStateOf(-1) }
     var currentProgress by remember(book.id) { mutableFloatStateOf(book.progress) }
@@ -585,48 +590,72 @@ private fun ReaderScreen(
                     seekVersion = seekVersion,
                     onProgress = { currentProgress = it; onProgress(it) },
                     highlights = book.highlights,
+                    links = content.links,
+                    onLinkClick = { link ->
+                        if (link.isFootnote) {
+                            val start = link.targetOffset.coerceIn(0, content.text.length)
+                            val paragraphEnd = content.text.indexOf("\n\n", start).let { if (it < 0) content.text.length else it }
+                            footnoteDraft = content.text.substring(start, paragraphEnd.coerceAtMost(start + 900)).trim()
+                            showFootnote = footnoteDraft.isNotBlank()
+                        } else {
+                            jumpOffset = link.targetOffset
+                        }
+                    },
                 )
             }
         }
     }
 
     if (showQuoteDialog && content != null) {
+        val storyBitmap = remember(quoteDraft, book.title) {
+            renderQuoteStory(quoteDraft.ifBlank { "A passage worth keeping." }, book.title)
+        }
         AlertDialog(
             onDismissRequest = { showQuoteDialog = false },
-            title = { Text("Create a quote") },
+            title = { Text("Quote studio", fontWeight = FontWeight.SemiBold) },
             text = {
-                Column {
-                    Text("Select a passage in the book, copy it, then paste it here.", fontSize = 12.sp, color = colors.secondary)
-                    Spacer(Modifier.height(10.dp))
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("Turn a passage into a shareable story.", fontSize = 12.sp, color = colors.secondary)
+                    Spacer(Modifier.height(12.dp))
+                    Image(bitmap = storyBitmap.asImageBitmap(), contentDescription = "Instagram story preview",
+                        modifier = Modifier.fillMaxWidth(0.58f).height(190.dp).clip(RoundedCornerShape(14.dp)))
+                    Spacer(Modifier.height(12.dp))
                     OutlinedTextField(value = quoteDraft, onValueChange = { quoteDraft = it },
-                        placeholder = { Text("Paste your selected passage") }, minLines = 3, maxLines = 6)
+                        placeholder = { Text("Paste or write your quote") }, minLines = 3, maxLines = 5,
+                        modifier = Modifier.fillMaxWidth())
+                    Spacer(Modifier.height(5.dp))
+                    Text("The book title will appear as the source.", fontSize = 10.sp, color = colors.secondary)
                 }
             },
             confirmButton = {
                 TextButton(onClick = {
-                    val start = content.text.indexOf(quoteDraft.trim())
-                    if (quoteDraft.isNotBlank() && start >= 0) {
-                        onHighlight(start, start + quoteDraft.trim().length)
-                    }
-                    if (quoteDraft.isNotBlank()) {
-                        val send = Intent(Intent.ACTION_SEND).apply {
-                            type = "text/plain"
-                            putExtra(Intent.EXTRA_TEXT, "“${quoteDraft.trim()}”\n\n— ${book.title}")
-                        }
-                        context.startActivity(Intent.createChooser(send, "Share quote"))
+                    val quote = quoteDraft.trim()
+                    if (quote.isNotBlank()) {
+                        val start = content.text.indexOf(quote)
+                        if (start >= 0) onHighlight(start, start + quote.length)
+                        runCatching { shareQuoteStory(context, storyBitmap) }
+                            .onFailure { android.widget.Toast.makeText(context, it.message ?: "Could not share the quote image.", android.widget.Toast.LENGTH_LONG).show() }
                     }
                     showQuoteDialog = false
-                }, enabled = quoteDraft.isNotBlank()) { Text("Share quote") }
+                }, enabled = quoteDraft.isNotBlank()) { Text("Share to Instagram") }
             },
             dismissButton = {
                 TextButton(onClick = {
-                    val start = content.text.indexOf(quoteDraft.trim())
-                    if (quoteDraft.isNotBlank() && start >= 0) {
-                        onHighlight(start, start + quoteDraft.trim().length)
-                    }
+                    val quote = quoteDraft.trim()
+                    val start = content.text.indexOf(quote)
+                    if (quote.isNotBlank() && start >= 0) onHighlight(start, start + quote.length)
                     showQuoteDialog = false
                 }) { Text("Highlight") }
             },
+        )
+    }
+
+    if (showFootnote) {
+        AlertDialog(
+            onDismissRequest = { showFootnote = false },
+            title = { Text("Footnote") },
+            text = { Text(footnoteDraft, color = colors.foreground, lineHeight = 21.sp) },
+            confirmButton = { TextButton(onClick = { showFootnote = false }) { Text("Close") } },
         )
     }
 
@@ -692,6 +721,8 @@ private fun TextReader(
     seekVersion: Int,
     onProgress: (Float) -> Unit,
     highlights: List<HighlightRange>,
+    links: List<BookLink>,
+    onLinkClick: (BookLink) -> Unit,
 ) {
     val configuration = LocalConfiguration.current
     val pages = remember(content.text, settings.fontSize, settings.pageMargin, configuration.screenWidthDp, configuration.screenHeightDp) {
@@ -789,10 +820,12 @@ private fun TextReader(
                     elevation = CardDefaults.cardElevation(defaultElevation = 5.dp)) {
                     Column(Modifier.fillMaxSize().padding(horizontal = settings.pageMargin.dp, vertical = 28.dp)) {
                         val currentPage = pages.getOrNull(page)
-                        androidx.compose.foundation.text.selection.SelectionContainer {
-                            Text(highlightedText(currentPage?.text.orEmpty(), highlights, currentPage?.start ?: 0),
-                                style = textStyle, modifier = Modifier.fillMaxWidth())
-                        }
+                        SelectableReaderText(
+                            annotatedText = linkedText(currentPage?.text.orEmpty(), highlights, links, currentPage?.start ?: 0),
+                            style = textStyle,
+                            modifier = Modifier.fillMaxWidth(),
+                            onLinkClick = onLinkClick,
+                        )
                     }
                 }
             }
@@ -808,9 +841,12 @@ private fun TextReader(
             start = settings.pageMargin.dp, end = settings.pageMargin.dp, top = 30.dp, bottom = 36.dp,
         )) {
             item {
-                androidx.compose.foundation.text.selection.SelectionContainer {
-                    Text(highlightedText(content.text, highlights, 0), style = textStyle, modifier = Modifier.fillMaxWidth())
-                }
+                SelectableReaderText(
+                    annotatedText = linkedText(content.text, highlights, links, 0),
+                    style = textStyle,
+                    modifier = Modifier.fillMaxWidth(),
+                    onLinkClick = onLinkClick,
+                )
             }
         }
     }
@@ -1146,7 +1182,7 @@ private fun scanSupportedDocuments(context: Context, root: DocumentFile?): List<
 }
 
 
-private fun highlightedText(text: String, highlights: List<HighlightRange>, baseOffset: Int): AnnotatedString =
+private fun linkedText(text: String, highlights: List<HighlightRange>, links: List<BookLink>, baseOffset: Int): AnnotatedString =
     buildAnnotatedString {
         append(text)
         highlights.forEach { range ->
@@ -1154,4 +1190,40 @@ private fun highlightedText(text: String, highlights: List<HighlightRange>, base
             val end = (range.end - baseOffset).coerceIn(0, text.length)
             if (end > start) addStyle(SpanStyle(background = Color(0xFFFFE6A3)), start, end)
         }
+        links.forEach { link ->
+            val start = (link.start - baseOffset).coerceIn(0, text.length)
+            val end = (link.end - baseOffset).coerceIn(0, text.length)
+            if (end > start && link.end > baseOffset && link.start < baseOffset + text.length) {
+                addStyle(SpanStyle(color = BrandAccent, textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline), start, end)
+                addStringAnnotation("book-link", "${link.targetOffset}:${link.isFootnote}", start, end)
+            }
+        }
     }
+
+@Composable
+private fun SelectableReaderText(
+    annotatedText: AnnotatedString,
+    style: TextStyle,
+    modifier: Modifier,
+    onLinkClick: (BookLink) -> Unit,
+) {
+    var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    androidx.compose.foundation.text.selection.SelectionContainer {
+        Text(
+            text = annotatedText,
+            style = style,
+            modifier = modifier.pointerInput(annotatedText) {
+                detectTapGestures { position ->
+                    val offset = layout?.getOffsetForPosition(position) ?: return@detectTapGestures
+                    val annotation = annotatedText.getStringAnnotations("book-link", offset, offset).firstOrNull()
+                    if (annotation != null) {
+                        val parts = annotation.item.split(":")
+                        val target = parts.getOrNull(0)?.toIntOrNull() ?: return@detectTapGestures
+                        onLinkClick(BookLink(offset, offset + 1, target, parts.getOrNull(1).toBoolean()))
+                    }
+                }
+            },
+            onTextLayout = { layout = it },
+        )
+    }
+}
