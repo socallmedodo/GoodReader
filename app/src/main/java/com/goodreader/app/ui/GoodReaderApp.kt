@@ -8,7 +8,6 @@ import android.graphics.Bitmap
 import android.graphics.Typeface
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
-import androidx.documentfile.provider.DocumentFile
 import android.os.ParcelFileDescriptor
 import android.text.Layout
 import android.text.Spannable
@@ -37,6 +36,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -84,6 +84,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Divider
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -164,6 +165,7 @@ import com.goodreader.app.data.AiInsightResponse
 import com.goodreader.app.data.DocumentImporter
 import com.goodreader.app.data.displayName
 import com.goodreader.app.model.LibraryBook
+import com.goodreader.app.model.LibraryFolder
 import com.goodreader.app.model.HighlightRange
 import com.goodreader.app.model.BookLink
 import com.goodreader.app.model.LoadedBook
@@ -190,6 +192,7 @@ fun GoodReaderApp() {
     val context = LocalContext.current
     val repository = remember(context) { BookRepository(context) }
     var library by remember { mutableStateOf(repository.load()) }
+    var folders by remember { mutableStateOf(repository.loadFolders()) }
     var settings by remember { mutableStateOf(loadSettings(context)) }
     var selectedBookId by rememberSaveable { mutableStateOf<String?>(null) }
     var loadedBook by remember { mutableStateOf<LoadedBook?>(null) }
@@ -213,55 +216,29 @@ fun GoodReaderApp() {
         }
     }
 
-    suspend fun addFolderBooks(treeUri: Uri) {
-        // SAF directory traversal can be slow on large folders. Never run it on the UI thread.
-        val found = withContext(Dispatchers.IO) {
-            scanSupportedDocuments(context, DocumentFile.fromTreeUri(context, treeUri))
-        }
-        var updated = library
-        found.forEach { updated = repository.addOrTouch(it) }
-        library = updated
-        if (found.isEmpty()) {
-            android.widget.Toast.makeText(context, "No supported books were found in that folder.", android.widget.Toast.LENGTH_LONG).show()
-        } else {
-            android.widget.Toast.makeText(context, "Library scanned: ${found.size} supported file(s) added or updated.", android.widget.Toast.LENGTH_LONG).show()
-        }
-    }
-
-    val savedFolder = remember(context) {
-        context.getSharedPreferences("goodreader_library", Context.MODE_PRIVATE).getString("library_folder_uri", null)
-    }
-    LaunchedEffect(savedFolder) {
-        savedFolder?.let { stored -> runCatching { addFolderBooks(Uri.parse(stored)) } }
-    }
-
-    val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { treeUri: Uri? ->
-        if (treeUri != null) {
+    // Books are added only when the user explicitly selects files.
+    val documentPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris: List<Uri> ->
+        if (uris.isNotEmpty()) {
             libraryScope.launch {
-                runCatching {
-                    context.contentResolver.takePersistableUriPermission(
-                        treeUri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
-                    )
-                    context.getSharedPreferences("goodreader_library", Context.MODE_PRIVATE)
-                        .edit().putString("library_folder_uri", treeUri.toString()).apply()
-                    addFolderBooks(treeUri)
-                }.onFailure { error ->
-                    android.widget.Toast.makeText(context, error.message ?: "Could not access this folder.", android.widget.Toast.LENGTH_LONG).show()
+                var updated = library
+                var imported = 0
+                var failed = 0
+                uris.forEach { uri ->
+                    runCatching {
+                        context.contentResolver.takePersistableUriPermission(
+                            uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                        )
+                        val name = uri.displayName(context) ?: "New book.txt"
+                        val format = name.substringAfterLast('.', "txt").lowercase()
+                        updated = repository.addOrTouch(
+                            LibraryBook(uri = uri.toString(), title = name.substringBeforeLast('.', name), format = format)
+                        )
+                        imported++
+                    }.onFailure { failed++ }
                 }
+                library = updated
+                snackbar.showSnackbar("$imported file(s) added to your library." + if (failed > 0) " $failed could not be imported." else "")
             }
-        }
-    }
-
-    val documentPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
-        if (uri != null) {
-            runCatching {
-                context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
-            val name = uri.displayName(context) ?: "New book.txt"
-            val format = name.substringAfterLast('.', "txt").lowercase()
-            val book = LibraryBook(uri = uri.toString(), title = name.substringBeforeLast('.', name), format = format)
-            library = repository.addOrTouch(book)
-            selectedBookId = library.firstOrNull { it.uri == uri.toString() }?.id
         }
     }
 
@@ -281,10 +258,17 @@ fun GoodReaderApp() {
             if (activeBook == null) {
                 LibraryScreen(
                     books = library,
+                    folders = folders,
                     onImport = { documentPicker.launch(arrayOf("*/*")) },
-                    onImportFolder = { folderPicker.launch(null) },
                     onOpen = { book -> selectedBookId = book.id },
-                    onRemove = { book -> library = repository.remove(book.id) },
+                    onCreateFolder = { name, selectedIds ->
+                        val folder = repository.createFolder(name)
+                        folders = repository.loadFolders()
+                        if (selectedIds.isNotEmpty()) library = repository.moveBooks(selectedIds, folder.id)
+                        folder.id
+                    },
+                    onMoveBooks = { ids, folderId -> library = repository.moveBooks(ids, folderId) },
+                    onDeleteBooks = { ids -> library = repository.removeBooks(ids) },
                     snackbarHostState = snackbar,
                 )
             } else {
@@ -320,16 +304,34 @@ fun GoodReaderApp() {
 @Composable
 private fun LibraryScreen(
     books: List<LibraryBook>,
+    folders: List<LibraryFolder>,
     onImport: () -> Unit,
-    onImportFolder: () -> Unit,
     onOpen: (LibraryBook) -> Unit,
-    onRemove: (LibraryBook) -> Unit,
+    onCreateFolder: (String, Set<String>) -> String,
+    onMoveBooks: (Set<String>, String?) -> Unit,
+    onDeleteBooks: (Set<String>) -> Unit,
     snackbarHostState: SnackbarHostState,
 ) {
+    val context = LocalContext.current
     var query by rememberSaveable { mutableStateOf("") }
-    var showDeleteFor by remember { mutableStateOf<LibraryBook?>(null) }
-    val filtered = books.filter { it.title.contains(query, ignoreCase = true) || it.format.contains(query, ignoreCase = true) }
-    val recentBook = books.firstOrNull()
+    var selectedFolderId by rememberSaveable { mutableStateOf<String?>(null) }
+    var selectionMode by rememberSaveable { mutableStateOf(false) }
+    var selectedBookIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var showCreateFolder by remember { mutableStateOf(false) }
+    var newFolderName by remember { mutableStateOf("") }
+    var showBulkDelete by remember { mutableStateOf(false) }
+    var showMoveFolder by remember { mutableStateOf(false) }
+
+    val folderBooks = selectedFolderId?.let { folderId -> books.filter { it.folderId == folderId } } ?: books
+    val filtered = folderBooks.filter {
+        it.title.contains(query, ignoreCase = true) || it.format.contains(query, ignoreCase = true)
+    }
+    val recentBook = folderBooks.firstOrNull()
+
+    fun toggleSelected(bookId: String) {
+        selectedBookIds = if (bookId in selectedBookIds) selectedBookIds - bookId else selectedBookIds + bookId
+        if (selectedBookIds.isEmpty()) selectionMode = false
+    }
 
     Scaffold(
         containerColor = AppBackground,
@@ -343,14 +345,14 @@ private fun LibraryScreen(
             ) {
                 Icon(Icons.Default.Add, contentDescription = null)
                 Spacer(Modifier.width(9.dp))
-                Text("IMPORT BOOK", fontSize = 12.sp, letterSpacing = 1.sp, fontWeight = FontWeight.Bold)
+                Text("IMPORT BOOKS", fontSize = 12.sp, letterSpacing = 1.sp, fontWeight = FontWeight.Bold)
             }
         },
     ) { padding ->
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(padding),
             contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 112.dp),
-            verticalArrangement = Arrangement.spacedBy(17.dp),
+            verticalArrangement = Arrangement.spacedBy(15.dp),
         ) {
             item {
                 Row(
@@ -363,14 +365,6 @@ private fun LibraryScreen(
                         Spacer(Modifier.height(5.dp))
                         Text("Your library", fontSize = 30.sp, fontWeight = FontWeight.Bold, color = BrandInk)
                         Text("A little more room for good books.", fontSize = 13.sp, color = Color(0xFF77766F))
-                        Spacer(Modifier.height(9.dp))
-                        OutlinedButton(
-                            onClick = onImportFolder,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                            shape = RoundedCornerShape(12.dp),
-                        ) {
-                            Text("SCAN A FOLDER", fontSize = 10.sp, letterSpacing = 0.8.sp)
-                        }
                     }
                     Box(Modifier.size(52.dp).clip(RoundedCornerShape(17.dp)).background(BrandInk), contentAlignment = Alignment.Center) {
                         Icon(Icons.Filled.MenuBook, contentDescription = "GoodReader", tint = Color(0xFFF5EFE4), modifier = Modifier.size(27.dp))
@@ -397,7 +391,7 @@ private fun LibraryScreen(
                                 fontSize = 18.sp, color = Color(0xFFF8F3E9), fontWeight = FontWeight.SemiBold,
                             )
                             Spacer(Modifier.height(4.dp))
-                            Text("Everything you read, in one place.", fontSize = 12.sp, color = Color(0xFFB8B8AD))
+                            Text("Everything you choose to read, in one place.", fontSize = 12.sp, color = Color(0xFFB8B8AD))
                         }
                         Text(books.size.toString().padStart(2, '0'), fontSize = 42.sp, color = Color(0xFFD4B78D), fontWeight = FontWeight.Light)
                     }
@@ -457,8 +451,60 @@ private fun LibraryScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Text("All books", fontSize = 19.sp, fontWeight = FontWeight.Bold, color = BrandInk)
-                    Text("${filtered.size} TITLES", fontSize = 10.sp, letterSpacing = 1.2.sp, color = Color(0xFF8A887F))
+                    Text("FOLDERS", fontSize = 10.sp, letterSpacing = 1.5.sp, color = Color(0xFF77766F), fontWeight = FontWeight.Bold)
+                    TextButton(onClick = { newFolderName = ""; showCreateFolder = true }) {
+                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("New folder")
+                    }
+                }
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FilterChip(
+                        selected = selectedFolderId == null,
+                        onClick = { selectedFolderId = null },
+                        label = { Text("All books") },
+                    )
+                    folders.forEach { folder ->
+                        FilterChip(
+                            selected = selectedFolderId == folder.id,
+                            onClick = { selectedFolderId = folder.id },
+                            label = { Text(folder.name, maxLines = 1) },
+                        )
+                    }
+                }
+            }
+
+            item {
+                if (selectionMode) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text("${selectedBookIds.size} selected", color = BrandInk, fontWeight = FontWeight.SemiBold)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            TextButton(onClick = { showMoveFolder = true }, enabled = selectedBookIds.isNotEmpty()) { Text("Move") }
+                            TextButton(onClick = { newFolderName = ""; showCreateFolder = true }, enabled = selectedBookIds.isNotEmpty()) { Text("Create folder") }
+                            TextButton(onClick = { showBulkDelete = true }, enabled = selectedBookIds.isNotEmpty()) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+                            TextButton(onClick = { selectionMode = false; selectedBookIds = emptySet() }) { Text("Cancel") }
+                        }
+                    }
+                } else {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text("All books", fontSize = 19.sp, fontWeight = FontWeight.Bold, color = BrandInk)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("${filtered.size} TITLES", fontSize = 10.sp, letterSpacing = 1.2.sp, color = Color(0xFF8A887F))
+                            Spacer(Modifier.width(8.dp))
+                            TextButton(onClick = { selectionMode = true }) { Text("Select") }
+                        }
+                    }
                 }
             }
 
@@ -468,26 +514,114 @@ private fun LibraryScreen(
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Icon(Icons.Filled.MenuBook, contentDescription = null, tint = Color(0xFFB7A99A), modifier = Modifier.size(46.dp))
                             Spacer(Modifier.height(12.dp))
-                            Text(if (books.isEmpty()) "Your library is waiting." else "No matching books", color = Color(0xFF77766F), fontWeight = FontWeight.SemiBold)
-                            Text("Import an EPUB, PDF or document to get started.", color = Color(0xFF99968E), fontSize = 12.sp)
+                            Text(
+                                if (books.isEmpty()) "Your library is waiting."
+                                else if (selectedFolderId != null && folderBooks.isEmpty()) "This folder is empty."
+                                else "No matching books",
+                                color = Color(0xFF77766F), fontWeight = FontWeight.SemiBold,
+                            )
+                            Text("Import books or select existing titles to organize them.", color = Color(0xFF99968E), fontSize = 12.sp)
                         }
                     }
                 }
             } else {
                 items(filtered, key = { it.id }) { book ->
-                    BookRow(book, { onOpen(book) }, { showDeleteFor = book })
+                    BookRow(
+                        book = book,
+                        selected = book.id in selectedBookIds,
+                        selectionMode = selectionMode,
+                        onClick = {
+                            if (selectionMode) toggleSelected(book.id) else onOpen(book)
+                        },
+                        onLongClick = {
+                            selectionMode = true
+                            selectedBookIds = selectedBookIds + book.id
+                        },
+                    )
                 }
             }
         }
     }
 
-    showDeleteFor?.let { book ->
+    if (showCreateFolder) {
         AlertDialog(
-            onDismissRequest = { showDeleteFor = null },
-            title = { Text("Remove from library?") },
-            text = { Text("\"${book.title}\" will be removed from GoodReader. The original file will stay on your device.") },
-            confirmButton = { TextButton(onClick = { onRemove(book); showDeleteFor = null }) { Text("Remove") } },
-            dismissButton = { TextButton(onClick = { showDeleteFor = null }) { Text("Cancel") } },
+            onDismissRequest = { showCreateFolder = false },
+            title = { Text(if (selectedBookIds.isEmpty()) "Create folder" else "Create folder for selected books") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = newFolderName,
+                        onValueChange = { newFolderName = it },
+                        singleLine = true,
+                        label = { Text("Folder name") },
+                        placeholder = { Text("e.g. Latin American fiction") },
+                    )
+                    if (selectedBookIds.isNotEmpty()) {
+                        Text("${selectedBookIds.size} selected book(s) will be moved into this folder.", fontSize = 12.sp, color = Color(0xFF77766F))
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    runCatching { onCreateFolder(newFolderName, selectedBookIds) }
+                        .onSuccess { folderId ->
+                            selectedFolderId = folderId
+                            selectionMode = false
+                            selectedBookIds = emptySet()
+                            showCreateFolder = false
+                            newFolderName = ""
+                        }
+                        .onFailure { error ->
+                            android.widget.Toast.makeText(context, error.message ?: "Could not create folder.", android.widget.Toast.LENGTH_LONG).show()
+                        }
+                }, enabled = newFolderName.trim().isNotEmpty()) { Text("Create") }
+            },
+            dismissButton = { TextButton(onClick = { showCreateFolder = false }) { Text("Cancel") } },
+        )
+    }
+
+    if (showMoveFolder) {
+        AlertDialog(
+            onDismissRequest = { showMoveFolder = false },
+            title = { Text("Move selected books") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    TextButton(onClick = {
+                        onMoveBooks(selectedBookIds, null)
+                        selectedFolderId = null
+                        selectionMode = false
+                        selectedBookIds = emptySet()
+                        showMoveFolder = false
+                    }, modifier = Modifier.fillMaxWidth()) { Text("All books (remove from folders)") }
+                    folders.forEach { folder ->
+                        TextButton(onClick = {
+                            onMoveBooks(selectedBookIds, folder.id)
+                            selectedFolderId = folder.id
+                            selectionMode = false
+                            selectedBookIds = emptySet()
+                            showMoveFolder = false
+                        }, modifier = Modifier.fillMaxWidth()) { Text(folder.name) }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showMoveFolder = false }) { Text("Cancel") } },
+        )
+    }
+
+    if (showBulkDelete) {
+        AlertDialog(
+            onDismissRequest = { showBulkDelete = false },
+            title = { Text("Remove selected books?") },
+            text = { Text("${selectedBookIds.size} book(s) will be removed from GoodReader. The original files on your device will not be deleted.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    onDeleteBooks(selectedBookIds)
+                    selectedBookIds = emptySet()
+                    selectionMode = false
+                    showBulkDelete = false
+                }) { Text("Remove", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { showBulkDelete = false }) { Text("Cancel") } },
         )
     }
 }
@@ -515,14 +649,24 @@ private fun BookCoverThumbnail(book: LibraryBook, modifier: Modifier = Modifier)
 }
 
 @Composable
-private fun BookRow(book: LibraryBook, onClick: () -> Unit, onLongClick: () -> Unit) {
+private fun BookRow(
+    book: LibraryBook,
+    selected: Boolean,
+    selectionMode: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+) {
     Card(
         Modifier.fillMaxWidth().combinedClickable(onClick = onClick, onLongClick = onLongClick),
         shape = RoundedCornerShape(19.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
+        colors = CardDefaults.cardColors(containerColor = if (selected) Color(0xFFF2E9DA) else Color.White),
         elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
     ) {
         Row(Modifier.fillMaxWidth().padding(13.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (selectionMode) {
+                Checkbox(checked = selected, onCheckedChange = { onClick() })
+                Spacer(Modifier.width(5.dp))
+            }
             Box(Modifier.width(55.dp).height(72.dp).clip(RoundedCornerShape(9.dp)).background(coverColor(book.format))) {
                 BookCoverThumbnail(book, Modifier.fillMaxSize())
             }
@@ -1939,198 +2083,4 @@ private fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.findActivity()
     else -> null
-}
-
-
-/** Recursively indexes supported documents from a user-granted Storage Access Framework folder. */
-private fun scanSupportedDocuments(context: Context, root: DocumentFile?): List<LibraryBook> {
-    if (root == null || !root.exists() || !root.isDirectory) return emptyList()
-    val supported = setOf("pdf", "epub", "txt", "md", "docx", "odt", "fb2", "html", "htm", "rtf")
-    val results = mutableListOf<LibraryBook>()
-    val pending = ArrayDeque<DocumentFile>()
-    pending.add(root)
-    var visited = 0
-    while (pending.isNotEmpty() && visited < 5000) {
-        val directory = pending.removeFirst()
-        val children = runCatching { directory.listFiles() }.getOrDefault(emptyArray())
-        for (child in children) {
-            visited++
-            if (visited >= 5000) break
-            if (child.isDirectory) {
-                pending.add(child)
-            } else if (child.isFile) {
-                val name = child.name ?: continue
-                val extension = name.substringAfterLast('.', "").lowercase()
-                if (extension in supported) {
-                    results += LibraryBook(
-                        uri = child.uri.toString(),
-                        title = name.substringBeforeLast('.', name),
-                        format = extension,
-                        lastOpened = child.lastModified().takeIf { it > 0L } ?: System.currentTimeMillis(),
-                    )
-                }
-            }
-        }
-    }
-    return results
-}
-
-
-private fun linkedText(
-    text: String,
-    highlights: List<HighlightRange>,
-    links: List<BookLink>,
-    baseOffset: Int,
-    persianFontFamily: FontFamily,
-): AnnotatedString = buildAnnotatedString {
-    append(text)
-    var runStart = -1
-    for (index in text.indices) {
-        val isArabic = Character.UnicodeScript.of(text[index].code) == Character.UnicodeScript.ARABIC
-        if (isArabic && runStart < 0) runStart = index
-        if (!isArabic && runStart >= 0) {
-            addStyle(SpanStyle(fontFamily = persianFontFamily), runStart, index)
-            runStart = -1
-        }
-    }
-    if (runStart >= 0) addStyle(SpanStyle(fontFamily = persianFontFamily), runStart, text.length)
-    highlights.forEach { range ->
-        val start = (range.start - baseOffset).coerceIn(0, text.length)
-        val end = (range.end - baseOffset).coerceIn(0, text.length)
-        if (end > start) addStyle(SpanStyle(background = Color(range.color.toInt())), start, end)
-    }
-    links.forEach { link ->
-        val start = (link.start - baseOffset).coerceIn(0, text.length)
-        val end = (link.end - baseOffset).coerceIn(0, text.length)
-        if (end > start && link.end > baseOffset && link.start < baseOffset + text.length) {
-            addStyle(SpanStyle(color = BrandAccent, textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline), start, end)
-            addStringAnnotation("book-link", "${link.targetOffset}:${link.isFootnote}", start, end)
-        }
-    }
-}
-private class SelectableReaderTextView(context: Context) : TextView(context) {
-    var selectionListener: ((Int, Int, String, () -> Unit) -> Unit)? = null
-
-    override fun onSelectionChanged(selStart: Int, selEnd: Int) {
-        super.onSelectionChanged(selStart, selEnd)
-        val start = minOf(selStart, selEnd)
-        val end = maxOf(selStart, selEnd)
-        if (start >= 0 && end > start && end <= text.length) {
-            val selected = text.subSequence(start, end).toString()
-            selectionListener?.invoke(start, end, selected) { clearTextSelection() }
-        } else {
-            selectionListener?.invoke(-1, -1, "") { clearTextSelection() }
-        }
-    }
-
-    fun clearTextSelection() {
-        (text as? Spannable)?.let { Selection.removeSelection(it) }
-        selectionListener?.invoke(-1, -1, "") { clearTextSelection() }
-    }
-}
-
-@Composable
-private fun SelectableReaderText(
-    annotatedText: AnnotatedString,
-    baseOffset: Int,
-    style: TextStyle,
-    englishTypeface: Typeface,
-    persianTypeface: Typeface,
-    isRtl: Boolean,
-    lineSpacing: Float,
-    modifier: Modifier,
-    onLinkClick: (BookLink) -> Unit,
-    onTextLayout: (SelectableReaderTextView) -> Unit,
-    onSelection: (Int, Int, String, () -> Unit) -> Unit,
-) {
-    AndroidView(
-        modifier = modifier,
-        factory = { context ->
-            SelectableReaderTextView(context).apply {
-                setTextIsSelectable(true)
-                movementMethod = LinkMovementMethod.getInstance()
-                setPadding(0, 0, 0, 0)
-                includeFontPadding = false
-                gravity = Gravity.TOP or Gravity.START
-            }
-        },
-        update = { textView ->
-            textView.selectionListener = { start, end, selected, clear ->
-                textView.post {
-                    if (start >= 0 && end > start) {
-                        onSelection(baseOffset + start, baseOffset + end, selected, clear)
-                    } else {
-                        onSelection(-1, -1, "", clear)
-                    }
-                }
-            }
-            textView.setTextColor(style.color.toArgb())
-            textView.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, style.fontSize.value)
-            val multiplier = (style.lineHeight.value / style.fontSize.value).takeIf { it.isFinite() && it > 0f } ?: lineSpacing
-            textView.setLineSpacing(0f, multiplier)
-            textView.typeface = englishTypeface
-            textView.textDirection = if (isRtl) View.TEXT_DIRECTION_FIRST_STRONG_RTL else View.TEXT_DIRECTION_FIRST_STRONG_LTR
-            textView.textAlignment = View.TEXT_ALIGNMENT_TEXT_START
-            textView.breakStrategy = Layout.BREAK_STRATEGY_HIGH_QUALITY
-            textView.hyphenationFrequency = Layout.HYPHENATION_FREQUENCY_NORMAL
-            textView.justificationMode = if (style.textAlign == TextAlign.Justify) {
-                Layout.JUSTIFICATION_MODE_INTER_WORD
-            } else {
-                Layout.JUSTIFICATION_MODE_NONE
-            }
-            textView.setLinkTextColor(BrandAccent.toArgb())
-
-            val renderKey = listOf(
-                annotatedText.hashCode(),
-                style.fontSize,
-                style.lineHeight,
-                style.color,
-                englishTypeface.hashCode(),
-                persianTypeface.hashCode(),
-            ).joinToString("|")
-            if (textView.tag != renderKey) {
-                val styled = SpannableString(annotatedText.text)
-                annotatedText.spanStyles.forEach { range ->
-                    val spanStart = range.start.coerceIn(0, styled.length)
-                    val spanEnd = range.end.coerceIn(0, styled.length)
-                    if (spanEnd > spanStart) {
-                        val spanStyle = range.item
-                        if (spanStyle.background != null && spanStyle.background != Color.Unspecified) {
-                            styled.setSpan(BackgroundColorSpan(spanStyle.background.toArgb()), spanStart, spanEnd, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
-                        }
-                        if (spanStyle.color != Color.Unspecified) {
-                            styled.setSpan(ForegroundColorSpan(spanStyle.color.toArgb()), spanStart, spanEnd, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
-                        }
-                        if (spanStyle.fontFamily != null) {
-                            styled.setSpan(ReaderTypefaceSpan(persianTypeface), spanStart, spanEnd, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
-                        }
-                        if (spanStyle.textDecoration?.contains(androidx.compose.ui.text.style.TextDecoration.Underline) == true) {
-                            styled.setSpan(UnderlineSpan(), spanStart, spanEnd, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
-                        }
-                    }
-                }
-                annotatedText.getStringAnnotations("book-link", 0, annotatedText.length).forEach { annotation ->
-                    val parts = annotation.item.split(":")
-                    val target = parts.getOrNull(0)?.toIntOrNull() ?: return@forEach
-                    val footnote = parts.getOrNull(1).toBoolean()
-                    val linkStart = annotation.start.coerceIn(0, styled.length)
-                    val linkEnd = annotation.end.coerceIn(0, styled.length)
-                    if (linkEnd > linkStart) {
-                        styled.setSpan(ForegroundColorSpan(BrandAccent.toArgb()), linkStart, linkEnd, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
-                        styled.setSpan(UnderlineSpan(), linkStart, linkEnd, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
-                        styled.setSpan(object : ClickableSpan() {
-                            override fun onClick(widget: View) {
-                                onLinkClick(BookLink(linkStart, linkEnd, target, footnote))
-                            }
-                        }, linkStart, linkEnd, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
-                    }
-                }
-                textView.setText(styled, TextView.BufferType.SPANNABLE)
-                textView.tag = renderKey
-            }
-            textView.post {
-                if (textView.isAttachedToWindow) onTextLayout(textView)
-            }
-        },
-    )
 }
