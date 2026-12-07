@@ -479,17 +479,23 @@ private fun LibraryScreen(
 
             item {
                 if (selectionMode) {
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text("${selectedBookIds.size} selected", color = BrandInk, fontWeight = FontWeight.SemiBold)
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("${selectedBookIds.size} selected", color = BrandInk, fontWeight = FontWeight.SemiBold)
+                            Spacer(Modifier.weight(1f))
+                            TextButton(onClick = { selectionMode = false; selectedBookIds = emptySet() }) { Text("Cancel") }
+                        }
+                        Row(
+                            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.Start,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
                             TextButton(onClick = { showMoveFolder = true }, enabled = selectedBookIds.isNotEmpty()) { Text("Move") }
                             TextButton(onClick = { newFolderName = ""; showCreateFolder = true }, enabled = selectedBookIds.isNotEmpty()) { Text("Create folder") }
                             TextButton(onClick = { showBulkDelete = true }, enabled = selectedBookIds.isNotEmpty()) { Text("Delete", color = MaterialTheme.colorScheme.error) }
-                            TextButton(onClick = { selectionMode = false; selectedBookIds = emptySet() }) { Text("Cancel") }
                         }
                     }
                 } else {
