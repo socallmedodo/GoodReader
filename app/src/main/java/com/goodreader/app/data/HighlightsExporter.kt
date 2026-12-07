@@ -13,7 +13,7 @@ object HighlightsExporter {
 
         books.filter { it.highlights.isNotEmpty() && it.format != "pdf" }.forEach { book ->
             runCatching {
-                DocumentImporter.load(context, Uri.parse(book.uri), "\${book.title}.\${book.format}")
+                DocumentImporter.load(context, Uri.parse(book.uri), book.title + "." + book.format)
             }.onSuccess { document ->
                 val validHighlights = book.highlights
                     .sortedBy { it.start }
