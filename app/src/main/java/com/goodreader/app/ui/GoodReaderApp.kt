@@ -173,6 +173,9 @@ import com.goodreader.app.data.HighlightsExporter
 import com.goodreader.app.data.displayName
 import com.goodreader.app.model.LibraryBook
 import com.goodreader.app.model.LibraryFolder
+import com.goodreader.app.model.LibrarySortOrder
+import com.goodreader.app.model.formatReadingTime
+import com.goodreader.app.model.sortLibraryBooks
 import com.goodreader.app.model.HighlightRange
 import com.goodreader.app.model.BookLink
 import com.goodreader.app.model.LoadedBook
@@ -433,11 +436,14 @@ private fun LibraryScreen(
     var managedFolderName by remember { mutableStateOf("") }
 
     val folderBooks = selectedFolderId?.let { folderId -> books.filter { it.folderId == folderId } } ?: books
-    val sortedFolderBooks = when (sortBy) {
-        "title" -> folderBooks.sortedBy { it.title.lowercase() }
-        "progress" -> folderBooks.sortedByDescending { it.progress }
-        else -> folderBooks.sortedByDescending { it.lastOpened }
-    }
+    val sortedFolderBooks = sortLibraryBooks(
+        folderBooks,
+        when (sortBy) {
+            "title" -> LibrarySortOrder.TITLE
+            "progress" -> LibrarySortOrder.PROGRESS
+            else -> LibrarySortOrder.RECENT
+        },
+    )
     val filtered = sortedFolderBooks.filter {
         it.title.contains(query, ignoreCase = true) || it.format.contains(query, ignoreCase = true)
     }
@@ -897,13 +903,6 @@ private fun BookRow(
             }
         }
     }
-}
-
-private fun formatReadingTime(totalSeconds: Long): String {
-    val safeMinutes = totalSeconds.coerceAtLeast(0L) / 60L
-    val hours = safeMinutes / 60L
-    val minutes = safeMinutes % 60L
-    return if (hours > 0) "${hours}h ${minutes}m" else "${safeMinutes}m"
 }
 
 private fun coverColor(format: String): Color = when (format.lowercase()) {
