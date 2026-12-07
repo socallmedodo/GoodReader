@@ -27,11 +27,19 @@ data class BookChapter(
     val startOffset: Int,
 )
 
+data class BookLink(
+    val start: Int,
+    val end: Int,
+    val targetOffset: Int,
+    val isFootnote: Boolean = false,
+)
+
 data class LoadedBook(
     val title: String,
     val format: String,
     val text: String = "",
     val chapters: List<BookChapter> = emptyList(),
+    val links: List<BookLink> = emptyList(),
 )
 
 enum class ReaderMode { PAGE, SCROLL }
