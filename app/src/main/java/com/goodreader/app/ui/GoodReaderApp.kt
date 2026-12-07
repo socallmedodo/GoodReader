@@ -1057,6 +1057,9 @@ private fun ReaderScreen(
     book: LibraryBook,
     content: LoadedBook?,
     loading: Boolean,
+    initialJumpOffset: Int?,
+    onInitialJumpHandled: () -> Unit,
+    onSaveNote: (BookNote) -> Unit,
     settings: ReaderSettings,
     onSettingsChange: (ReaderSettings) -> Unit,
     onBack: () -> Unit,
@@ -1078,10 +1081,22 @@ private fun ReaderScreen(
     var footnoteDraft by remember { mutableStateOf("") }
     var searchText by remember { mutableStateOf("") }
     var jumpOffset by remember(book.id) { mutableIntStateOf(-1) }
+    var showNoteEditor by remember { mutableStateOf(false) }
+    var noteStart by remember { mutableIntStateOf(0) }
+    var noteEnd by remember { mutableIntStateOf(0) }
+    var noteQuote by remember { mutableStateOf("") }
+    var noteDraft by remember { mutableStateOf("") }
     var currentProgress by remember(book.id) { mutableFloatStateOf(book.progress) }
     var seekProgress by remember(book.id) { mutableFloatStateOf(book.progress) }
     var seekVersion by remember(book.id) { mutableIntStateOf(0) }
     val colors = readerColors(settings)
+    LaunchedEffect(content?.text, initialJumpOffset) {
+        val document = content
+        if (document != null && initialJumpOffset != null) {
+            jumpOffset = initialJumpOffset.coerceIn(0, document.text.length)
+            onInitialJumpHandled()
+        }
+    }
     val context = LocalContext.current
     val view = LocalView.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -1364,6 +1379,13 @@ private fun ReaderScreen(
                     highlights = book.highlights,
                     links = content.links,
                     onHighlight = onHighlight,
+                    onCreateNote = { start, end, quote ->
+                        noteStart = start
+                        noteEnd = end
+                        noteQuote = quote
+                        noteDraft = ""
+                        showNoteEditor = true
+                    },
                     onShareQuote = { quote ->
                         quoteDraft = quote
                         showQuoteDialog = true
@@ -1382,6 +1404,46 @@ private fun ReaderScreen(
                 )
             }
         }
+    }
+
+    if (showNoteEditor) {
+        AlertDialog(
+            onDismissRequest = { showNoteEditor = false },
+            title = { Text("Save reading note") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                    if (noteQuote.isNotBlank()) {
+                        Text("“${noteQuote}”", color = colors.secondary, fontSize = 12.sp, maxLines = 4)
+                    }
+                    OutlinedTextField(
+                        value = noteDraft,
+                        onValueChange = { noteDraft = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        minLines = 3,
+                        maxLines = 6,
+                        label = { Text("Your note") },
+                        placeholder = { Text("Write a thought, question or observation…") },
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onSaveNote(
+                            BookNote(
+                                start = noteStart,
+                                end = noteEnd,
+                                quote = noteQuote,
+                                text = noteDraft.trim(),
+                            )
+                        )
+                        showNoteEditor = false
+                    },
+                    enabled = noteDraft.isNotBlank(),
+                ) { Text("Save note") }
+            },
+            dismissButton = { TextButton(onClick = { showNoteEditor = false }) { Text("Cancel") } },
+        )
     }
 
     if (showQuoteDialog && content != null) {
@@ -1871,6 +1933,7 @@ private fun TextReader(
     highlights: List<HighlightRange>,
     links: List<BookLink>,
     onHighlight: (Int, Int, Long) -> Unit,
+    onCreateNote: (Int, Int, String) -> Unit,
     onShareQuote: (String) -> Unit,
     onAskAI: (String, String) -> Unit,
     onLinkClick: (BookLink) -> Unit,
@@ -2169,6 +2232,15 @@ private fun TextReader(
                         )
                     }
                     Box(Modifier.width(1.dp).height(24.dp).background(colors.divider))
+                    TextButton(onClick = {
+                        onCreateNote(activeSelection.start, activeSelection.end, selectedQuote)
+                        clearSelection?.invoke()
+                        selectedRange = null
+                        selectedQuote = ""
+                        clearSelection = null
+                    }) {
+                        Text("Note", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    }
                     TextButton(onClick = {
                         val excerptStart = (activeSelection.start - 280).coerceAtLeast(0)
                         val excerptEnd = (activeSelection.end + 280).coerceAtMost(content.text.length)
