@@ -1,26 +1,37 @@
 # GoodReader Insight backend
 
-This folder contains the Cloudflare Worker that keeps the Gemini API key off-device.
+This folder contains the Cloudflare Worker for GoodReader's Ask AI feature. It uses Cloudflare Workers AI directly; no Gemini key or other model-provider API key is required.
 
 ## One-time setup
 
-1. Create a Cloudflare account and open **Workers & Pages**.
-2. Create a Worker named `goodreader-insight`, or connect this repository through **Workers Builds** and set the Worker root directory to `backend`. The configuration is in `wrangler.jsonc`.
-3. Create a Gemini API key in Google AI Studio: https://aistudio.google.com/apikey
-4. In Cloudflare, open the Worker > **Settings** > **Variables and Secrets** > **Add**. Add a secret named `GEMINI_API_KEY` and paste the Gemini key there. Do not put that key into GitHub, source files, Gradle properties, or the Android app.
-5. Deploy the Worker. Its public address will look like `https://goodreader-insight.<your-workers-subdomain>.workers.dev`.
-6. In GoodReader, tap **Ask AI** on selected text and paste that HTTPS address when the app asks for the service URL.
+1. Create or sign in to a Cloudflare account: https://dash.cloudflare.com/
+2. Open **Workers & Pages** and create a Worker named `goodreader-insight`, or connect this repository through Workers Builds.
+3. If connecting the repository, set the root directory to `backend`. Wrangler configuration is in `wrangler.jsonc`.
+4. Ensure **Workers AI** is enabled for the account. The Worker uses the `AI` binding declared in `wrangler.jsonc`; do not create or paste an API key.
+5. Deploy the Worker.
+6. Its public address will look like `https://goodreader-insight.<your-workers-subdomain>.workers.dev`.
+7. In GoodReader, tap **Ask AI** on selected text and paste that HTTPS address when the app asks for the service URL.
+
+## Model
+
+The Worker uses `@cf/google/gemma-4-26b-a4b-it` through the native Workers AI binding. The model can be changed in `backend/src/index.js` without changing the Android app API.
 
 ## What is sent
 
-GoodReader sends only the selected text (maximum 700 characters), the book title, and up to 1,600 characters from around the selection. It does not upload the book. The Worker calls Gemini with `store: false`, requests Google Search grounding, and returns a short explanation with available source links.
+GoodReader sends only the selected text (maximum 700 characters), the book title, and up to 1,600 characters from around the selection. It does not upload the book. The Worker does not store prompts or answers and responds with `cache-control: no-store`.
 
-## Abuse and cost controls
+## Web search and citations
 
-The Worker applies a per-IP Cloudflare rate limit (8 requests per 60 seconds), rejects oversized input, and keeps the Gemini key in a Cloudflare secret. Cloudflare documents this rate-limit binding as approximate and local to each Cloudflare location, not a strict global quota. Also set usage alerts or limits for the Gemini project and review usage in Google AI Studio.
+This version provides model-generated explanations only. It does not perform live internet search and therefore returns an empty sources list. Do not treat answers about current events or obscure factual references as externally verified. A separate search provider can be added later without changing the Android client contract.
 
-The Worker is public and the app currently has no user-account system or device attestation. The rate limiter and input limits reduce casual abuse but are not equivalent to strong per-user authentication. Do not treat the endpoint as immune to deliberate abuse.
+## Abuse and usage controls
+
+The Worker applies a per-IP Cloudflare rate limit (8 requests per 60 seconds) and rejects oversized input. Workers AI has a daily free Neurons allocation; the amount and model-specific availability can change. Check the current Cloudflare pricing and model catalog before relying on a particular allowance:
+- https://developers.cloudflare.com/workers-ai/platform/pricing/
+- https://developers.cloudflare.com/workers-ai/models/
+
+The rate limiter is approximate and location-local, not a strict global quota. The endpoint is public and the app currently has no user-account system or device attestation. These controls reduce casual abuse but do not prevent deliberate abuse.
 
 ## Privacy
 
-The Worker does not log prompts or answers. Gemini Interactions requests use `store: false` so this app does not request server-side interaction history. Google Search grounding citations are shown as source links in the app.
+No provider API key is embedded in the Android app or stored in this repository. The Worker does not log prompts or answers. Only the selected passage and short surrounding context are sent for inference.
