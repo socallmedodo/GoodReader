@@ -102,7 +102,7 @@ object DocumentImporter {
         val anchorOffsets = mutableMapOf<String, Int>()
         val pendingLinks = mutableListOf<Pair<String, RawBookLink>>()
         parsed.forEach { chapter ->
-            if (fullText.isNotEmpty()) fullText.append("\\n\\n")
+            if (fullText.isNotEmpty()) fullText.append("\n\n")
             val base = fullText.length
             chapters += BookChapter(chapter.title, base)
             chapter.anchors.forEach { (id, offset) -> anchorOffsets["${chapter.path}#${id}"] = base + offset }
