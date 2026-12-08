@@ -1,0 +1,39 @@
+name: Package GoodReader Web for Cloudflare Direct Upload
+
+on:
+  push:
+    branches:
+      - feature/web-pwa
+    paths:
+      - 'web/**'
+      - '.github/workflows/web-package.yml'
+  workflow_dispatch:
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: feature/web-pwa
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Install dependencies
+        working-directory: web
+        run: npm install
+      - name: Build PWA
+        working-directory: web
+        run: npm run build
+      - name: Create Cloudflare upload ZIP
+        working-directory: web/dist
+        run: zip -r ../../goodreader-web-upload.zip .
+      - name: Upload ZIP artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: goodreader-web-direct-upload
+          path: web/goodreader-web-upload.zip
+          if-no-files-found: error
+          retention-days: 7
