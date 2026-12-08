@@ -440,8 +440,9 @@ fun GoodReaderApp() {
                         pendingProgress.set(activeBook.id to progress.coerceIn(0f, 1f))
                     },
                     onReadingTime = { seconds ->
-                        library = repository.addReadingTime(activeBook.id, seconds)
-                        dailyReadingStats = readingStatsRepository.addSeconds(seconds)
+                        // Reading updates are persisted without recomposing the reader every 15 seconds.
+                        repository.recordReadingTime(activeBook.id, seconds)
+                        readingStatsRepository.addSeconds(seconds)
                     },
                     onBookmark = { location ->
                         library = repository.update(activeBook.id) {
