@@ -70,6 +70,22 @@ jobs:
           ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/goodreader-release.jks
         run: gradle assembleRelease
 
+      - name: Prepare temporary release key for CI validation
+        if: ${{ env.ANDROID_KEYSTORE_BASE64 == '' || env.ANDROID_KEYSTORE_PASSWORD == '' || env.ANDROID_KEY_ALIAS == '' || env.ANDROID_KEY_PASSWORD == '' }}
+        env:
+          CI_KEY_PASSWORD: temporary-ci-only-password
+        run: |
+          keytool -genkeypair -v -keystore "$RUNNER_TEMP/goodreader-ci-only.jks" -storepass "$CI_KEY_PASSWORD" -keypass "$CI_KEY_PASSWORD" -alias goodreader-ci -keyalg RSA -keysize 2048 -validity 2 -dname "CN=GoodReader CI, OU=Temporary, O=GoodReader, L=CI, S=CI, C=US"
+
+      - name: Build release variant with temporary CI key
+        if: ${{ env.ANDROID_KEYSTORE_BASE64 == '' || env.ANDROID_KEYSTORE_PASSWORD == '' || env.ANDROID_KEY_ALIAS == '' || env.ANDROID_KEY_PASSWORD == '' }}
+        env:
+          ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/goodreader-ci-only.jks
+          ANDROID_KEYSTORE_PASSWORD: temporary-ci-only-password
+          ANDROID_KEY_ALIAS: goodreader-ci
+          ANDROID_KEY_PASSWORD: temporary-ci-only-password
+        run: gradle assembleRelease
+        # This APK is intentionally not uploaded; its throwaway key is not suitable for distribution.
       - name: Upload signed release APK
         if: ${{ env.ANDROID_KEYSTORE_BASE64 != '' && env.ANDROID_KEYSTORE_PASSWORD != '' && env.ANDROID_KEY_ALIAS != '' && env.ANDROID_KEY_PASSWORD != '' }}
         uses: actions/upload-artifact@v4
