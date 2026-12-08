@@ -204,7 +204,7 @@ private suspend fun loadBookHighlightEntries(
                         PdfOffsetCodec.characterOffset(range.end).coerceIn(0, page.text.length)
                     } else page.text.length
                     if (end > start) {
-                        if (excerptBuilder.isNotEmpty()) excerptBuilder.append('\\n')
+                        if (excerptBuilder.isNotEmpty()) excerptBuilder.append('\n')
                         excerptBuilder.append(page.text.substring(start, end))
                     }
                 }
