@@ -46,7 +46,7 @@ jobs:
         run: gradle testDebugUnitTest assembleDebug
 
       - name: Verify finalization source version
-        run: grep -q 'versionName = "1.2.1"' app/build.gradle.kts
+        run: grep -q 'versionName = "1.3.0"' app/build.gradle.kts
 
       - name: Verify the original feature-branch signing certificate
         shell: bash
@@ -84,18 +84,18 @@ jobs:
           expected="41f7c5715229575ce1196404397e57269ffadd831225c562933e1173d23bfb17"
           echo "Release APK certificate SHA-256: $actual"
           test "$actual" = "$expected"
-          "$aapt" dump badging "$apk" | grep -q "versionName='1.2.1'"
+          "$aapt" dump badging "$apk" | grep -q "versionName='1.3.0'"
 
       - name: Upload performance release APK
         uses: actions/upload-artifact@v4
         with:
-          name: GoodReader-1.2.1-performance-compatible-release-apk
+          name: GoodReader-1.3.0-performance-compatible-release-apk
           path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
 
       - name: Upload compatibility APK
         uses: actions/upload-artifact@v4
         with:
-          name: GoodReader-1.2.1-performance-compatible-debug-apk
+          name: GoodReader-1.3.0-performance-compatible-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
