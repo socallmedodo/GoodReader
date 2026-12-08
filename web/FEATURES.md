@@ -20,4 +20,4 @@ Book files and reader data stay in this browser profile on this device using Ind
 ## Build
 Run `npm install` and `npm run build` inside this directory.
 
-Build validation: pending CI.
+Build validation: strict TypeScript fixes applied; CI verification running.
