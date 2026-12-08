@@ -151,20 +151,31 @@ class PdfTextSession(
 
             var foundAnyText = false
             val firstPage = startPage.coerceIn(0, count - 1)
+            var firstPageText: PdfTextPage? = null
+            val firstOffset = startOffset?.coerceAtLeast(0)
             for (step in 0 until count) {
                 val index = (firstPage + step) % count
                 val page = loadPageLocked(index)
+                if (step == 0) firstPageText = page
                 if (page.text.isNotBlank()) foundAnyText = true
 
-                val from = if (step == 0) (startOffset ?: 0).coerceIn(0, page.text.length) else 0
-                var matchAt = page.text.indexOf(cleanQuery, from, ignoreCase = true)
-                // Wrap within the starting page once after checking the remainder of the page.
-                if (matchAt < 0 && step == 0 && from > 0) {
-                    matchAt = page.text.indexOf(cleanQuery, 0, ignoreCase = true)
-                }
+                val from = if (step == 0) (firstOffset ?: 0).coerceIn(0, page.text.length) else 0
+                val matchAt = page.text.indexOf(cleanQuery, from, ignoreCase = true)
                 if (matchAt >= 0) {
                     return@withLock PdfSearchOutcome(
                         PdfSearchMatch(index, matchAt, (matchAt + cleanQuery.length).coerceAtMost(page.text.length)),
+                        foundAnyText,
+                    )
+                }
+            }
+            // Wrap to the beginning of the starting page only after checking every other page.
+            val start = firstOffset ?: 0
+            val originalPage = firstPageText
+            if (start > 0 && originalPage != null) {
+                val wrapped = originalPage.text.indexOf(cleanQuery, 0, ignoreCase = true)
+                if (wrapped >= 0 && wrapped < start) {
+                    return@withLock PdfSearchOutcome(
+                        PdfSearchMatch(firstPage, wrapped, (wrapped + cleanQuery.length).coerceAtMost(originalPage.text.length)),
                         foundAnyText,
                     )
                 }
