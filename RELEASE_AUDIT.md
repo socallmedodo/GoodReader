@@ -31,6 +31,7 @@ This audit reflects source inspection. It does not claim that every device-speci
 - In-book search supports Find Next, wrap-around and explicit no-result feedback.
 - Imports validate file extensions against the actual supported-format list before persisting a URI permission.
 - Highlights can be exported as Markdown for selected text-based books and text-based PDFs.
+- Each book exposes its own saved-highlight list with the extracted passage, a jump-back action and individual removal. PDF passages are extracted page-by-page only when that list is opened.
 - Selected-text notes are persisted with their source offsets; the library includes a global notes archive that can reopen the originating passage.
 - Global library settings expose default reader mode, theme, text size, keep-screen-on, and About information.
 - ZIP backup/restore covers library metadata, folders, reading settings, AI endpoint and custom fonts, with size and schema validation.

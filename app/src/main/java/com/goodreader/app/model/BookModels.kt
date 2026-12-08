@@ -42,6 +42,10 @@ data class HighlightRange(
     val color: Long = 0xFFFFE08AL,
 )
 
+/** Returns a copy of the book with only the selected saved highlight removed. */
+fun LibraryBook.withoutHighlight(range: HighlightRange): LibraryBook =
+    copy(highlights = highlights.filterNot { it == range })
+
 data class BookChapter(
     val title: String,
     val startOffset: Int,

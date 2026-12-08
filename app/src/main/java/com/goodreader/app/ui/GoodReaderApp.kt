@@ -190,6 +190,7 @@ import com.goodreader.app.model.LibrarySortOrder
 import com.goodreader.app.model.formatReadingTime
 import com.goodreader.app.model.sortLibraryBooks
 import com.goodreader.app.model.HighlightRange
+import com.goodreader.app.model.withoutHighlight
 import com.goodreader.app.model.BookLink
 import com.goodreader.app.model.LoadedBook
 import com.goodreader.app.model.ReaderMode
@@ -424,6 +425,13 @@ fun GoodReaderApp() {
                             current.copy(notes = current.notes.filterNot { it.id == noteId })
                         }
                     },
+                    onDeleteHighlight = { bookId, range ->
+                        library = repository.update(bookId) { current -> current.withoutHighlight(range) }
+                    },
+                    onOpenHighlight = { book, range ->
+                        pendingNoteJump = book.id to range.start
+                        selectedBookId = book.id
+                    },
                     snackbarHostState = snackbar,
                 )
             } else {
@@ -525,6 +533,8 @@ private fun LibraryScreen(
     onExportHighlights: (Set<String>) -> Unit,
     onOpenNote: (LibraryBook, BookNote) -> Unit,
     onDeleteNote: (String, String) -> Unit,
+    onDeleteHighlight: (String, HighlightRange) -> Unit,
+    onOpenHighlight: (LibraryBook, HighlightRange) -> Unit,
     snackbarHostState: SnackbarHostState,
 ) {
     val context = LocalContext.current
@@ -541,6 +551,8 @@ private fun LibraryScreen(
     var showDeleteFolderConfirm by remember { mutableStateOf(false) }
     var managedFolderName by remember { mutableStateOf("") }
     var showNotesArchive by remember { mutableStateOf(false) }
+    var showHighlightsBookId by remember { mutableStateOf<String?>(null) }
+    val highlightsBook = books.firstOrNull { it.id == showHighlightsBookId }
     var editingBook by remember { mutableStateOf<LibraryBook?>(null) }
     var editTitle by remember { mutableStateOf("") }
     var editAuthor by remember { mutableStateOf("") }
@@ -856,6 +868,7 @@ private fun LibraryScreen(
                             editTitle = book.title
                             editAuthor = book.author
                         },
+                        onViewHighlights = { showHighlightsBookId = book.id },
                     )
                 }
             }
@@ -1102,7 +1115,7 @@ private fun LibraryScreen(
             title = { Text("GoodReader") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Version 1.3.0 · Android", fontSize = 12.sp, color = BrandAccent, fontWeight = FontWeight.SemiBold)
+                    Text("Version 1.3.1 · Android", fontSize = 12.sp, color = BrandAccent, fontWeight = FontWeight.SemiBold)
                     Text("A focused, offline-first reading space for EPUB, PDF and text-based books.", fontSize = 13.sp, lineHeight = 19.sp)
                     Text("GoodReader Insight sends only selected text, the book title and a short nearby passage for explanation. It does not upload the full book.", fontSize = 12.sp, lineHeight = 18.sp, color = Color(0xFF77766F))
                     Text("Books and reading data are stored locally on this device. Use Back Up regularly to protect your library metadata and notes.", fontSize = 12.sp, lineHeight = 18.sp, color = Color(0xFF77766F))
@@ -1152,6 +1165,18 @@ private fun LibraryScreen(
                 }
             },
             confirmButton = { TextButton(onClick = { showNotesArchive = false }) { Text("Done") } },
+        )
+    }
+
+    if (highlightsBook != null) {
+        BookHighlightsDialog(
+            book = highlightsBook,
+            onDismiss = { showHighlightsBookId = null },
+            onDelete = { range -> onDeleteHighlight(highlightsBook.id, range) },
+            onOpen = { range ->
+                showHighlightsBookId = null
+                onOpenHighlight(highlightsBook, range)
+            },
         )
     }
 
@@ -1213,6 +1238,7 @@ private fun BookRow(
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     onEdit: () -> Unit,
+    onViewHighlights: () -> Unit,
 ) {
     Card(
         Modifier.fillMaxWidth().combinedClickable(onClick = onClick, onLongClick = onLongClick),
@@ -1236,8 +1262,19 @@ private fun BookRow(
                     Text(book.author, fontSize = 11.sp, maxLines = 1, color = Color(0xFF77766F))
                 }
                 Spacer(Modifier.height(4.dp))
-                Text(book.format.uppercase(), fontSize = 10.sp, letterSpacing = 1.2.sp, color = Color(0xFF8A837A))
-                Spacer(Modifier.height(9.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(book.format.uppercase(), fontSize = 10.sp, letterSpacing = 1.2.sp, color = Color(0xFF8A837A))
+                    if (!selectionMode) {
+                        TextButton(
+                            onClick = onViewHighlights,
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                            modifier = Modifier.height(25.dp),
+                        ) {
+                            Text("HIGHLIGHTS · ${book.highlights.size}", fontSize = 9.sp, letterSpacing = 0.3.sp)
+                        }
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.weight(1f).height(4.dp).clip(CircleShape).background(Color(0xFFECE8E2))) {
                         Box(Modifier.fillMaxWidth(book.progress.coerceIn(0f, 1f)).height(4.dp).clip(CircleShape).background(BrandAccent))

@@ -44,6 +44,24 @@ class BookModelsTest {
     }
 
     @Test
+    fun removingOneHighlightKeepsAllOtherHighlights() {
+        val keep = HighlightRange(30, 42, 0xFFB9E6C7L)
+        val remove = HighlightRange(12, 24, 0xFFFFE08AL)
+        val book = LibraryBook(
+            id = "book-highlights",
+            uri = "content://provider/book",
+            title = "Highlights",
+            format = "epub",
+            highlights = listOf(remove, keep),
+        )
+
+        val changed = book.withoutHighlight(remove)
+
+        assertEquals(listOf(keep), changed.highlights)
+        assertEquals(listOf(remove, keep), book.highlights)
+    }
+
+    @Test
     fun olderBookDataDefaultsReadingTimeToZero() {
         val legacy = JSONArray().put(
             JSONObject()
