@@ -191,7 +191,8 @@ private suspend fun loadBookHighlightEntries(
     if (book.format.equals("pdf", ignoreCase = true)) {
         val session = PdfTextSession(context, Uri.parse(book.uri))
         try {
-            ranges.map { range ->
+            val result = ArrayList<BookHighlightEntry>(ranges.size)
+            for (range in ranges) {
                 val firstPageIndex = PdfOffsetCodec.pageIndex(range.start)
                 val lastPageIndex = PdfOffsetCodec.pageIndex((range.end - 1).coerceAtLeast(range.start))
                 val excerptBuilder = StringBuilder()
@@ -209,12 +210,13 @@ private suspend fun loadBookHighlightEntries(
                     }
                 }
                 val excerpt = excerptBuilder.toString().trim()
-                BookHighlightEntry(
+                result += BookHighlightEntry(
                     range = range,
                     excerpt = excerpt.ifBlank { "No selectable text was extracted for this saved location." },
                     pageNumber = firstPageIndex + 1,
                 )
             }
+            result
         } finally {
             session.close()
         }
