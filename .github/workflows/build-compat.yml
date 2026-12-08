@@ -80,7 +80,7 @@ jobs:
           test -n "$apksigner"
           test -n "$aapt"
           apk="app/build/outputs/apk/release/app-release.apk"
-          actual="$("$apksigner" verify --print-certs "$apk" | awk -F': ' '/certificate SHA-256 digest:/{print tolower($2); exit}' | tr -d ':')"
+          actual="$("$apksigner" verify --print-certs "$apk" | grep -i 'certificate SHA-256 digest' | head -n 1 | awk '{print tolower($NF)}' | tr -d ':')"
           expected="41f7c5715229575ce1196404397e57269ffadd831225c562933e1173d23bfb17"
           echo "Release APK certificate SHA-256: $actual"
           test "$actual" = "$expected"
