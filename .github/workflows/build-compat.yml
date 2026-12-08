@@ -45,6 +45,9 @@ jobs:
       - name: Test and build the finalization APK
         run: gradle testDebugUnitTest assembleDebug
 
+      - name: Verify per-book highlight manager source
+        run: grep -q 'Text highlights' app/src/main/java/com/goodreader/app/ui/BookHighlightsDialog.kt
+
       - name: Verify finalization source version
         run: grep -q 'versionName = "1.3.1"' app/build.gradle.kts
 
