@@ -47,7 +47,8 @@ Do not put any of these values in source files or workflow YAML.
 Push a commit to `release/android-finalization` or manually run **Build GoodReader APK** from Actions.
 
 - `GoodReader-debug-apk` is always produced for internal testing.
-- `GoodReader-release-apk` appears only when all four secrets are present. It contains the signed, non-minified release APK.
+- CI also compiles the release variant on every run. Before permanent secrets are configured, it uses a throwaway key only for build validation and does not upload that APK.
+- `GoodReader-release-apk` appears only when all four permanent secrets are present. It contains the signed, non-minified release APK.
 
 ## Important: moving from a debug install to the release install
 
