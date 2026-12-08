@@ -1,4 +1,4 @@
-name: Build GoodReader compatibility APK
+name: Build GoodReader compatibility APKs
 
 on:
   push:
@@ -60,9 +60,42 @@ jobs:
             exit 1
           fi
 
+      - name: Build non-debuggable release APK with the existing test certificate
+        env:
+          ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/goodreader-test-debug.jks
+          ANDROID_KEYSTORE_PASSWORD: android
+          ANDROID_KEY_ALIAS: androiddebugkey
+          ANDROID_KEY_PASSWORD: android
+        run: |
+          cp "$HOME/.android/debug.keystore" "$ANDROID_KEYSTORE_PATH"
+          gradle assembleRelease
+
+      - name: Verify release APK certificate and version
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          apksigner="$(find "$sdk_root/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          aapt="$(find "$sdk_root/build-tools" -type f -name aapt | sort -V | tail -n 1)"
+          test -n "$apksigner"
+          test -n "$aapt"
+          apk="app/build/outputs/apk/release/app-release.apk"
+          actual="$("$apksigner" verify --print-certs "$apk" | awk -F': ' '/certificate SHA-256 digest:/{print tolower($2); exit}' | tr -d ':')"
+          expected="41f7c5715229575ce1196404397e57269ffadd831225c562933e1173d23bfb17"
+          echo "Release APK certificate SHA-256: $actual"
+          test "$actual" = "$expected"
+          "$aapt" dump badging "$apk" | grep -q "versionName='1.2.1'"
+
+      - name: Upload performance release APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: GoodReader-1.2.1-performance-compatible-release-apk
+          path: app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+
       - name: Upload compatibility APK
         uses: actions/upload-artifact@v4
         with:
-          name: GoodReader-1.2.1-performance-compatible-apk
+          name: GoodReader-1.2.1-performance-compatible-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
