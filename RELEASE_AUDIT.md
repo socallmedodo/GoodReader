@@ -85,3 +85,12 @@ See [RELEASE_SIGNING.md](RELEASE_SIGNING.md) for generating a permanent signing 
 ## Release policy
 
 This branch is intentionally separate from `main` and `feature/premium-reader-v2`. Do not merge it into the main working branch until the candidate build passes CI and the physical-device checklist has been exercised.
+
+## Performance hotfix 1.2.1
+
+- Coalesces rapid reading-position events and persists them separately from the full library JSON.
+- Persists reading-time counters separately, avoiding a full library rewrite on the periodic reading timer.
+- Skips full text pagination while the reader is in continuous-scroll mode.
+- Memoizes library sorting, filtering, recent-book, and notes-archive projections so unrelated recompositions do not repeat those calculations.
+- Progress and reading-time sidecar fields remain in the same SharedPreferences file and are therefore included in the existing backup/restore flow.
+- CI verifies unit tests and both Debug and Release compilation. Runtime smoothness still requires verification on physical devices and varies with book size, device hardware, and Android version.

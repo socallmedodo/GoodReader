@@ -1097,7 +1097,7 @@ private fun LibraryScreen(
             title = { Text("GoodReader") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Version 1.2.0 · Android", fontSize = 12.sp, color = BrandAccent, fontWeight = FontWeight.SemiBold)
+                    Text("Version 1.2.1 · Android", fontSize = 12.sp, color = BrandAccent, fontWeight = FontWeight.SemiBold)
                     Text("A focused, offline-first reading space for EPUB, PDF and text-based books.", fontSize = 13.sp, lineHeight = 19.sp)
                     Text("GoodReader Insight sends only selected text, the book title and a short nearby passage for explanation. It does not upload the full book.", fontSize = 12.sp, lineHeight = 18.sp, color = Color(0xFF77766F))
                     Text("Books and reading data are stored locally on this device. Use Back Up regularly to protect your library metadata and notes.", fontSize = 12.sp, lineHeight = 18.sp, color = Color(0xFF77766F))
