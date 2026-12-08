@@ -37,8 +37,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.goodreader.app.data.DocumentImporter
-import com.goodreader.app.data.PdfOffsetCodec
-import com.goodreader.app.data.PdfTextSession
 import com.goodreader.app.model.HighlightRange
 import com.goodreader.app.model.LibraryBook
 import kotlinx.coroutines.Dispatchers
@@ -47,7 +45,6 @@ import kotlinx.coroutines.withContext
 private data class BookHighlightEntry(
     val range: HighlightRange,
     val excerpt: String,
-    val pageNumber: Int? = null,
 )
 
 @Composable
@@ -75,7 +72,6 @@ internal fun BookHighlightsDialog(
                         BookHighlightEntry(
                             range = range,
                             excerpt = "The saved location is available, but its text preview could not be loaded.",
-                            pageNumber = if (book.format.equals("pdf", true)) PdfOffsetCodec.pageIndex(range.start) + 1 else null,
                         )
                     }
                 }
@@ -143,11 +139,7 @@ internal fun BookHighlightsDialog(
                                                 Modifier.size(10.dp).background(Color(entry.range.color.toInt()), CircleShape),
                                             )
                                             Spacer(Modifier.size(7.dp))
-                                            Text(
-                                                entry.pageNumber?.let { "PDF · Page $it" } ?: "Saved passage",
-                                                fontSize = 10.sp,
-                                                color = Color(0xFF827B72),
-                                            )
+                                            Text("Saved passage", fontSize = 10.sp, color = Color(0xFF827B72))
                                         }
                                         Text(
                                             "“${entry.excerpt}”",
@@ -185,55 +177,24 @@ private suspend fun loadBookHighlightEntries(
     context: Context,
     book: LibraryBook,
 ): List<BookHighlightEntry> = withContext(Dispatchers.IO) {
+    require(!book.format.equals("pdf", ignoreCase = true)) {
+        "Text highlights are currently available for text-based books, not PDFs."
+    }
     val ranges = book.highlights.filter { it.start >= 0 && it.end > it.start }.sortedBy { it.start }
     if (ranges.isEmpty()) return@withContext emptyList()
 
-    if (book.format.equals("pdf", ignoreCase = true)) {
-        val session = PdfTextSession(context, Uri.parse(book.uri))
-        try {
-            val result = ArrayList<BookHighlightEntry>(ranges.size)
-            for (range in ranges) {
-                val firstPageIndex = PdfOffsetCodec.pageIndex(range.start)
-                val lastPageIndex = PdfOffsetCodec.pageIndex((range.end - 1).coerceAtLeast(range.start))
-                val excerptBuilder = StringBuilder()
-                for (pageIndex in firstPageIndex..lastPageIndex) {
-                    val page = session.loadPage(pageIndex)
-                    val start = if (pageIndex == firstPageIndex) {
-                        PdfOffsetCodec.characterOffset(range.start).coerceIn(0, page.text.length)
-                    } else 0
-                    val end = if (pageIndex == lastPageIndex) {
-                        PdfOffsetCodec.characterOffset(range.end).coerceIn(0, page.text.length)
-                    } else page.text.length
-                    if (end > start) {
-                        if (excerptBuilder.isNotEmpty()) excerptBuilder.append('\n')
-                        excerptBuilder.append(page.text.substring(start, end))
-                    }
-                }
-                val excerpt = excerptBuilder.toString().trim()
-                result += BookHighlightEntry(
-                    range = range,
-                    excerpt = excerpt.ifBlank { "No selectable text was extracted for this saved location." },
-                    pageNumber = firstPageIndex + 1,
-                )
-            }
-            result
-        } finally {
-            session.close()
-        }
-    } else {
-        val document = DocumentImporter.load(
-            context,
-            Uri.parse(book.uri),
-            "${book.title}.${book.format}",
+    val document = DocumentImporter.load(
+        context,
+        Uri.parse(book.uri),
+        "${book.title}.${book.format}",
+    )
+    ranges.map { range ->
+        val start = range.start.coerceIn(0, document.text.length)
+        val end = range.end.coerceIn(0, document.text.length)
+        val excerpt = if (end > start) document.text.substring(start, end).trim() else ""
+        BookHighlightEntry(
+            range = range,
+            excerpt = excerpt.ifBlank { "The saved text is no longer available at this location." },
         )
-        ranges.map { range ->
-            val start = range.start.coerceIn(0, document.text.length)
-            val end = range.end.coerceIn(0, document.text.length)
-            val excerpt = if (end > start) document.text.substring(start, end).trim() else ""
-            BookHighlightEntry(
-                range = range,
-                excerpt = excerpt.ifBlank { "The saved text is no longer available at this location." },
-            )
-        }
     }
 }

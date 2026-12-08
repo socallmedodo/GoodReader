@@ -42,7 +42,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.aspectRatio
@@ -125,7 +124,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -134,12 +132,9 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
-import androidx.compose.foundation.gestures.rememberTransformableState
-import androidx.compose.foundation.gestures.transformable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.StrokeCap
@@ -177,11 +172,6 @@ import com.goodreader.app.data.AiInsightResponse
 import com.goodreader.app.data.DocumentImporter
 import com.goodreader.app.data.LibraryBackupManager
 import com.goodreader.app.data.HighlightsExporter
-import com.goodreader.app.data.PdfTextSession
-import com.goodreader.app.data.PdfOffsetCodec
-import com.goodreader.app.data.PdfSearchOutcome
-import com.goodreader.app.data.PdfSearchMatch
-import com.goodreader.app.data.PdfTextPage
 import com.goodreader.app.data.displayName
 import com.goodreader.app.model.LibraryBook
 import com.goodreader.app.model.BookNote
@@ -552,7 +542,9 @@ private fun LibraryScreen(
     var managedFolderName by remember { mutableStateOf("") }
     var showNotesArchive by remember { mutableStateOf(false) }
     var showHighlightsBookId by remember { mutableStateOf<String?>(null) }
-    val highlightsBook = books.firstOrNull { it.id == showHighlightsBookId }
+    val highlightsBook = books.firstOrNull {
+        it.id == showHighlightsBookId && !it.format.equals("pdf", ignoreCase = true)
+    }
     var editingBook by remember { mutableStateOf<LibraryBook?>(null) }
     var editTitle by remember { mutableStateOf("") }
     var editAuthor by remember { mutableStateOf("") }
@@ -584,7 +576,8 @@ private fun LibraryScreen(
     }
     val recentBook = remember(folderBooks) { folderBooks.maxByOrNull { it.lastOpened } }
     val noteEntries = remember(books) {
-        books.flatMap { book -> book.notes.map { note -> book to note } }
+        books.filterNot { it.format.equals("pdf", ignoreCase = true) }
+            .flatMap { book -> book.notes.map { note -> book to note } }
             .sortedByDescending { it.second.createdAt }
     }
 
@@ -868,6 +861,7 @@ private fun LibraryScreen(
                             editTitle = book.title
                             editAuthor = book.author
                         },
+                        canViewHighlights = !book.format.equals("pdf", ignoreCase = true),
                         onViewHighlights = { showHighlightsBookId = book.id },
                     )
                 }
@@ -1115,7 +1109,7 @@ private fun LibraryScreen(
             title = { Text("GoodReader") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Version 1.3.1 · Android", fontSize = 12.sp, color = BrandAccent, fontWeight = FontWeight.SemiBold)
+                    Text("Version 1.3.2 · Android", fontSize = 12.sp, color = BrandAccent, fontWeight = FontWeight.SemiBold)
                     Text("A focused, offline-first reading space for EPUB, PDF and text-based books.", fontSize = 13.sp, lineHeight = 19.sp)
                     Text("GoodReader Insight sends only selected text, the book title and a short nearby passage for explanation. It does not upload the full book.", fontSize = 12.sp, lineHeight = 18.sp, color = Color(0xFF77766F))
                     Text("Books and reading data are stored locally on this device. Use Back Up regularly to protect your library metadata and notes.", fontSize = 12.sp, lineHeight = 18.sp, color = Color(0xFF77766F))
@@ -1238,6 +1232,7 @@ private fun BookRow(
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     onEdit: () -> Unit,
+    canViewHighlights: Boolean,
     onViewHighlights: () -> Unit,
 ) {
     Card(
@@ -1264,7 +1259,7 @@ private fun BookRow(
                 Spacer(Modifier.height(4.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(book.format.uppercase(), fontSize = 10.sp, letterSpacing = 1.2.sp, color = Color(0xFF8A837A))
-                    if (!selectionMode) {
+                    if (!selectionMode && canViewHighlights) {
                         TextButton(
                             onClick = onViewHighlights,
                             contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
@@ -1328,8 +1323,6 @@ private fun ReaderScreen(
     var showFootnote by remember { mutableStateOf(false) }
     var footnoteDraft by remember { mutableStateOf("") }
     var searchText by remember { mutableStateOf("") }
-    var pdfSearchQuery by remember(book.id) { mutableStateOf("") }
-    var pdfSearchRequest by remember(book.id) { mutableIntStateOf(0) }
     var jumpOffset by remember(book.id) { mutableIntStateOf(-1) }
     var showNoteEditor by remember { mutableStateOf(false) }
     var noteStart by remember { mutableIntStateOf(0) }
@@ -1343,11 +1336,7 @@ private fun ReaderScreen(
     LaunchedEffect(content?.text, initialJumpOffset) {
         val document = content
         if (document != null && initialJumpOffset != null) {
-            jumpOffset = if (document.format == "pdf") {
-                initialJumpOffset.coerceAtLeast(0)
-            } else {
-                initialJumpOffset.coerceIn(0, document.text.length)
-            }
+            jumpOffset = initialJumpOffset.coerceIn(0, document.text.length)
             onInitialJumpHandled()
         }
     }
@@ -1525,19 +1514,19 @@ private fun ReaderScreen(
                     IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = colors.foreground) }
                 },
                 actions = {
-                    Box {
+                    if (book.format != "pdf") {
                         IconButton(onClick = { showContents = true }, enabled = content?.chapters?.isNotEmpty() == true) {
                             Icon(Icons.Filled.MenuBook, contentDescription = "Table of contents", tint = colors.foreground)
                         }
-                    }
-                    IconButton(
-                        onClick = { showSearch = true },
-                        enabled = content?.text?.isNotEmpty() == true || book.format == "pdf",
-                    ) {
-                        Icon(Icons.Default.Search, contentDescription = "Search", tint = colors.foreground)
-                    }
-                    IconButton(onClick = { quoteDraft = ""; showQuoteDialog = true }, enabled = content?.text?.isNotEmpty() == true) {
-                        Icon(Icons.Default.FormatQuote, contentDescription = "Create a quote", tint = BrandAccent)
+                        IconButton(
+                            onClick = { showSearch = true },
+                            enabled = content?.text?.isNotEmpty() == true,
+                        ) {
+                            Icon(Icons.Default.Search, contentDescription = "Search", tint = colors.foreground)
+                        }
+                        IconButton(onClick = { quoteDraft = ""; showQuoteDialog = true }, enabled = content?.text?.isNotEmpty() == true) {
+                            Icon(Icons.Default.FormatQuote, contentDescription = "Create a quote", tint = BrandAccent)
+                        }
                     }
                     Box {
                         IconButton(
@@ -1620,38 +1609,9 @@ private fun ReaderScreen(
                     initialProgress = book.progress,
                     seekProgress = seekProgress,
                     seekVersion = seekVersion,
-                    jumpOffset = jumpOffset,
-                    highlights = book.highlights,
-                    searchQuery = pdfSearchQuery,
-                    searchRequest = pdfSearchRequest,
                     colors = colors,
                     settings = settings,
                     onProgress = { currentProgress = it; onProgress(it) },
-                    onSearchResult = { outcome ->
-                        val match = outcome.match
-                        if (match != null) {
-                            jumpOffset = PdfOffsetCodec.encode(match.pageIndex, match.start)
-                            searchMessage = "Match found on page ${match.pageIndex + 1}."
-                        } else if (!outcome.hasExtractableText) {
-                            searchMessage = "No selectable text was found. This may be a scanned PDF."
-                        } else {
-                            searchMessage = "No match found in this PDF."
-                        }
-                    },
-                    onSearchError = { message -> searchMessage = message },
-                    onHighlight = onHighlight,
-                    onCreateNote = { start, end, quote ->
-                        noteStart = start
-                        noteEnd = end
-                        noteQuote = quote
-                        noteDraft = ""
-                        showNoteEditor = true
-                    },
-                    onShareQuote = { quote ->
-                        quoteDraft = quote
-                        showQuoteDialog = true
-                    },
-                    onAskAI = { selectedText, nearbyContext -> askAi(selectedText, nearbyContext) },
                 )
                 else -> TextReader(
                     content = content,
@@ -1922,10 +1882,6 @@ private fun ReaderScreen(
                         val term = searchText.trim()
                         if (term.isBlank()) {
                             searchMessage = "Enter a word or phrase to search."
-                        } else if (book.format == "pdf") {
-                            pdfSearchQuery = term
-                            pdfSearchRequest++
-                            searchMessage = "Searching PDF text…"
                         } else {
                             val startAt = if (jumpOffset >= 0) {
                                 (jumpOffset + term.length).coerceAtMost(content.text.length)
@@ -2693,19 +2649,9 @@ private fun PdfReader(
     initialProgress: Float,
     seekProgress: Float,
     seekVersion: Int,
-    jumpOffset: Int,
-    highlights: List<HighlightRange>,
-    searchQuery: String,
-    searchRequest: Int,
     colors: ReaderColors,
     settings: ReaderSettings,
     onProgress: (Float) -> Unit,
-    onSearchResult: (PdfSearchOutcome) -> Unit,
-    onSearchError: (String) -> Unit,
-    onHighlight: (Int, Int, Long) -> Unit,
-    onCreateNote: (Int, Int, String) -> Unit,
-    onShareQuote: (String) -> Unit,
-    onAskAI: (String, String) -> Unit,
 ) {
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
@@ -2719,29 +2665,6 @@ private fun PdfReader(
     var panX by remember(uri, pageIndex) { mutableFloatStateOf(0f) }
     var panY by remember(uri, pageIndex) { mutableFloatStateOf(0f) }
 
-    // PDFBox is initialized lazily by PdfTextSession. Merely opening a PDF continues
-    // using the existing PdfRenderer path and does not parse the document text.
-    val textSession = remember(uri) { PdfTextSession(context, uri) }
-    var textPage by remember(uri) { mutableStateOf<PdfTextPage?>(null) }
-    var requestedTextPage by remember(uri) { mutableIntStateOf(-1) }
-    var textLoadingPage by remember(uri) { mutableIntStateOf(-1) }
-    var textError by remember(uri) { mutableStateOf<String?>(null) }
-    var textErrorPage by remember(uri) { mutableIntStateOf(-1) }
-    var searchMatch by remember(uri) { mutableStateOf<PdfSearchMatch?>(null) }
-    var isSearching by remember(uri) { mutableStateOf(false) }
-    var lastSearchQuery by remember(uri) { mutableStateOf("") }
-    var lastSearchMatch by remember(uri) { mutableStateOf<PdfSearchMatch?>(null) }
-    val latestSearchQuery by rememberUpdatedState(searchQuery)
-
-    fun requestTextPage(targetPage: Int) {
-        if (targetPage !in 0 until pageCount) return
-        if (textPage?.pageIndex == targetPage) return
-        if (requestedTextPage == targetPage || textLoadingPage == targetPage) return
-        textError = null
-        textErrorPage = -1
-        requestedTextPage = targetPage
-    }
-
     val transformState = rememberTransformableState { zoomChange, panChange, _ ->
         val nextZoom = (zoom * zoomChange).coerceIn(1f, 4f)
         zoom = nextZoom
@@ -2754,7 +2677,9 @@ private fun PdfReader(
         }
     }
     val density = LocalDensity.current
-    val desiredWidth = with(density) { (configuration.screenWidthDp.dp.toPx() * 1.7f).roundToInt() }
+    val desiredWidth = with(density) {
+        (configuration.screenWidthDp.dp.toPx() * 1.7f).roundToInt()
+    }
     val pdfColorFilter = remember(settings.palette, settings.warmth, colors.background) {
         if (settings.palette == ReaderPalette.NIGHT) {
             ColorFilter.colorMatrix(
@@ -2788,7 +2713,9 @@ private fun PdfReader(
             pageCount = session.pageCount
             if (pageCount == 0) pdfError = "This PDF has no displayable pages."
             pageIndex = (initialProgress.coerceIn(0f, 1f) * (pageCount - 1).coerceAtLeast(0)).roundToInt()
-        }.onFailure { error -> pdfError = error.message ?: "Could not open PDF." }
+        }.onFailure { error ->
+            pdfError = error.message ?: "Could not open PDF."
+        }
     }
 
     LaunchedEffect(seekVersion, pageCount) {
@@ -2797,83 +2724,23 @@ private fun PdfReader(
         }
     }
 
-    // Reopen a saved PDF note or search hit using its virtual page/character offset.
-    LaunchedEffect(jumpOffset, pageCount) {
-        if (jumpOffset >= 0 && pageCount > 0) {
-            val targetPage = PdfOffsetCodec.pageIndex(jumpOffset)
-            if (targetPage in 0 until pageCount) {
-                pageIndex = targetPage
-                requestTextPage(targetPage)
-            }
-        }
-    }
-
-    // Persisted highlights need text geometry only for the page that is visible.
-    LaunchedEffect(pageIndex, highlights, pageCount) {
-        if (highlights.any { it.end > it.start && PdfOffsetCodec.pageIndex(it.start) == pageIndex }) {
-            requestTextPage(pageIndex)
-        }
-    }
-
-    LaunchedEffect(requestedTextPage) {
-        val target = requestedTextPage
-        if (target !in 0 until pageCount) return@LaunchedEffect
-        textLoadingPage = target
-        textError = null
-        textErrorPage = -1
-        try {
-            textPage = textSession.loadPage(target)
-        } catch (error: Exception) {
-            textError = error.message ?: "Could not extract text from this PDF page."
-            textErrorPage = target
-        } finally {
-            if (requestedTextPage == target) requestedTextPage = -1
-            if (textLoadingPage == target) textLoadingPage = -1
-        }
-    }
-
-    // PDF text search proceeds one page at a time; no text extraction happens on open.
-    LaunchedEffect(searchRequest, pageCount) {
-        if (searchRequest <= 0 || pageCount <= 0) return@LaunchedEffect
-        val query = latestSearchQuery.trim()
-        if (query.isBlank()) return@LaunchedEffect
-        isSearching = true
-        try {
-            val startOffset = if (lastSearchQuery == query && lastSearchMatch?.pageIndex == pageIndex) {
-                lastSearchMatch?.end
-            } else null
-            val outcome = textSession.findNext(query, pageIndex, startOffset)
-            lastSearchQuery = query
-            lastSearchMatch = outcome.match
-            searchMatch = outcome.match
-            outcome.match?.let { match ->
-                pageIndex = match.pageIndex
-                requestTextPage(match.pageIndex)
-            }
-            onSearchResult(outcome)
-        } catch (error: Exception) {
-            onSearchError(error.message ?: "Could not search this PDF.")
-        } finally {
-            isSearching = false
-        }
-    }
-
-    val latestSession by rememberUpdatedState(sessionState.value)
     DisposableEffect(uri) {
-        onDispose { latestSession?.close() }
-    }
-    DisposableEffect(textSession) {
-        onDispose { textSession.close() }
+        onDispose { sessionState.value?.close() }
     }
 
     LaunchedEffect(sessionState.value, pageIndex, desiredWidth) {
         val session = sessionState.value ?: return@LaunchedEffect
-        val result = runCatching { withContext(Dispatchers.IO) { session.render(pageIndex, desiredWidth) } }
+        if (pageCount <= 0) return@LaunchedEffect
+        val result = runCatching {
+            withContext(Dispatchers.IO) { session.render(pageIndex, desiredWidth) }
+        }
         result.onSuccess { rendered ->
             bitmap = rendered
             pdfError = null
             onProgress(pageIndex.toFloat() / (pageCount - 1).coerceAtLeast(1))
-        }.onFailure { error -> pdfError = error.message ?: "Could not render this PDF page." }
+        }.onFailure { error ->
+            pdfError = error.message ?: "Could not render this PDF page."
+        }
     }
 
     Box(
@@ -2897,12 +2764,14 @@ private fun PdfReader(
         contentAlignment = Alignment.Center,
     ) {
         val image = bitmap
-        if (pdfError != null) {
-            Text(pdfError.orEmpty(), color = colors.foreground, modifier = Modifier.align(Alignment.Center).padding(24.dp))
-        } else if (image == null) {
-            CircularProgressIndicator(color = BrandAccent)
-        } else {
-            Box(
+        when {
+            pdfError != null -> Text(
+                pdfError.orEmpty(),
+                color = colors.foreground,
+                modifier = Modifier.align(Alignment.Center).padding(24.dp),
+            )
+            image == null -> CircularProgressIndicator(color = BrandAccent)
+            else -> Box(
                 Modifier
                     .fillMaxSize()
                     .graphicsLayer(
@@ -2918,24 +2787,6 @@ private fun PdfReader(
                     modifier = Modifier.fillMaxSize(),
                     colorFilter = pdfColorFilter,
                     contentScale = androidx.compose.ui.layout.ContentScale.Fit,
-                )
-                PdfTextInteractionOverlay(
-                    pageIndex = pageIndex,
-                    bitmap = image,
-                    pageText = textPage,
-                    isPreparing = textLoadingPage == pageIndex || isSearching,
-                    textError = textError.takeIf { textErrorPage == pageIndex },
-                    highlights = highlights,
-                    searchMatch = searchMatch,
-                    foreground = colors.foreground,
-                    secondary = colors.secondary,
-                    divider = colors.divider,
-                    barBackground = colors.background,
-                    onRequestText = ::requestTextPage,
-                    onHighlight = onHighlight,
-                    onCreateNote = onCreateNote,
-                    onShareQuote = onShareQuote,
-                    onAskAI = onAskAI,
                 )
             }
         }
