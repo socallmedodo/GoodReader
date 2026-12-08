@@ -72,7 +72,7 @@ export default function App() {
     if (!context) return;
     canvas.width = viewport.width;
     canvas.height = viewport.height;
-    await page.render({ canvasContext: context, canvas, viewport }).promise;
+    await page.render({ canvasContext: context, viewport }).promise;
     setReader({ book, page: pageNumber, pages: doc.numPages });
   }
 
