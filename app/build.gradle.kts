@@ -68,6 +68,8 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.11.1")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.1")
     implementation("androidx.documentfile:documentfile:1.1.0")
+    // Lazy PDF text extraction; initialized only when the user selects or searches PDF text.
+    implementation("com.tom-roush:pdfbox-android:2.0.27.0")
 
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-tooling-preview")
