@@ -313,10 +313,11 @@ object PdfOffsetCodec {
 
     fun encode(pageIndex: Int, characterOffset: Int): Int {
         require(pageIndex >= 0) { "PDF page index must not be negative." }
-        require(pageIndex.toLong() * PAGE_STRIDE + characterOffset.coerceAtLeast(0) <= Int.MAX_VALUE) {
+        val safeOffset = characterOffset.coerceIn(0, MAX_PAGE_CHARS)
+        require(pageIndex.toLong() * PAGE_STRIDE + safeOffset <= Int.MAX_VALUE) {
             "This PDF has too many pages for text annotations in this version."
         }
-        return pageIndex * PAGE_STRIDE + characterOffset.coerceIn(0, MAX_PAGE_CHARS)
+        return pageIndex * PAGE_STRIDE + safeOffset
     }
 
     fun pageIndex(encodedOffset: Int): Int = encodedOffset.coerceAtLeast(0) / PAGE_STRIDE
