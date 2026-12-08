@@ -1,5 +1,6 @@
 name: Build GoodReader compatibility APKs
 # Rebuild 1.3.1 after fixing the highlight excerpt newline escape.
+# Keep PDF page extraction in a suspend-aware loop before release.
 
 on:
   push:
