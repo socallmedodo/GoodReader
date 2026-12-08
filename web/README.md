@@ -45,3 +45,5 @@ Once deployed to HTTPS, open the site in Safari, tap Share, then **Add to Home S
 
 
 Direct-upload package workflow is available in GitHub Actions.
+
+Package workflow artifact path corrected.
