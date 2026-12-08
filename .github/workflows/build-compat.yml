@@ -1,0 +1,65 @@
+name: Build GoodReader compatibility APK
+
+on:
+  push:
+    branches:
+      - feature/premium-reader-v2
+    paths:
+      - .github/workflows/build-compat.yml
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout finalization source
+        uses: actions/checkout@v4
+        with:
+          ref: release/android-finalization
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Install Android 37.1 SDK
+        run: sdkmanager "platforms;android-37.1"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.6.0'
+
+      - name: Restore the existing feature-branch debug key
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: goodreader-debug-keystore-v1
+
+      - name: Test and build the finalization APK
+        run: gradle testDebugUnitTest assembleDebug
+
+      - name: Verify the original feature-branch signing certificate
+        shell: bash
+        run: |
+          set -euo pipefail
+          actual="$(keytool -list -v -keystore "$HOME/.android/debug.keystore" -storepass android -alias androiddebugkey | awk -F': ' '/SHA256:/{gsub(":", "", $2); print tolower($2)}')"
+          expected="41f7c5715229575ce1196404397e57269ffadd831225c562933e1173d23bfb17"
+          echo "Debug signing certificate: $actual"
+          if [[ "$actual" != "$expected" ]]; then
+            echo "::error::The original signing key was not restored; refusing to publish an incompatible APK."
+            exit 1
+          fi
+
+      - name: Upload compatibility APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: GoodReader-1.2.0-compatible-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
