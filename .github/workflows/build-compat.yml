@@ -1,6 +1,5 @@
 name: Build GoodReader compatibility APKs
-# Rebuild 1.3.1 after fixing the highlight excerpt newline escape.
-# Keep PDF page extraction in a suspend-aware loop before release.
+# Build the stable PDF-renderer-only release candidate; PDF text selection is deferred.
 
 on:
   push:
@@ -50,8 +49,16 @@ jobs:
       - name: Verify per-book highlight manager source
         run: grep -q 'Text highlights' app/src/main/java/com/goodreader/app/ui/BookHighlightsDialog.kt
 
+      - name: Verify the PDF text interaction stack has been removed
+        shell: bash
+        run: |
+          if grep -R -n -E 'pdfbox-android|PdfTextSession|PdfTextInteractionOverlay|PdfOffsetCodec' app/src/main app/build.gradle.kts; then
+            echo "::error::Removed PDF text-interaction code was found."
+            exit 1
+          fi
+
       - name: Verify finalization source version
-        run: grep -q 'versionName = "1.3.1"' app/build.gradle.kts
+        run: grep -q 'versionName = "1.3.2"' app/build.gradle.kts
 
       - name: Verify the original feature-branch signing certificate
         shell: bash
@@ -89,18 +96,18 @@ jobs:
           expected="41f7c5715229575ce1196404397e57269ffadd831225c562933e1173d23bfb17"
           echo "Release APK certificate SHA-256: $actual"
           test "$actual" = "$expected"
-          "$aapt" dump badging "$apk" | grep -q "versionName='1.3.1'"
+          "$aapt" dump badging "$apk" | grep -q "versionName='1.3.2'"
 
       - name: Upload performance release APK
         uses: actions/upload-artifact@v4
         with:
-          name: GoodReader-1.3.1-highlights-performance-compatible-release-apk
+          name: GoodReader-1.3.2-pdf-renderer-only-compatible-release-apk
           path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
 
       - name: Upload compatibility APK
         uses: actions/upload-artifact@v4
         with:
-          name: GoodReader-1.3.1-highlights-performance-compatible-debug-apk
+          name: GoodReader-1.3.2-pdf-renderer-only-compatible-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
