@@ -177,6 +177,11 @@ import com.goodreader.app.data.AiInsightResponse
 import com.goodreader.app.data.DocumentImporter
 import com.goodreader.app.data.LibraryBackupManager
 import com.goodreader.app.data.HighlightsExporter
+import com.goodreader.app.data.PdfTextSession
+import com.goodreader.app.data.PdfOffsetCodec
+import com.goodreader.app.data.PdfSearchOutcome
+import com.goodreader.app.data.PdfSearchMatch
+import com.goodreader.app.data.PdfTextPage
 import com.goodreader.app.data.displayName
 import com.goodreader.app.model.LibraryBook
 import com.goodreader.app.model.BookNote
@@ -1286,6 +1291,8 @@ private fun ReaderScreen(
     var showFootnote by remember { mutableStateOf(false) }
     var footnoteDraft by remember { mutableStateOf("") }
     var searchText by remember { mutableStateOf("") }
+    var pdfSearchQuery by remember(book.id) { mutableStateOf("") }
+    var pdfSearchRequest by remember(book.id) { mutableIntStateOf(0) }
     var jumpOffset by remember(book.id) { mutableIntStateOf(-1) }
     var showNoteEditor by remember { mutableStateOf(false) }
     var noteStart by remember { mutableIntStateOf(0) }
@@ -1299,7 +1306,11 @@ private fun ReaderScreen(
     LaunchedEffect(content?.text, initialJumpOffset) {
         val document = content
         if (document != null && initialJumpOffset != null) {
-            jumpOffset = initialJumpOffset.coerceIn(0, document.text.length)
+            jumpOffset = if (document.format == "pdf") {
+                initialJumpOffset.coerceAtLeast(0)
+            } else {
+                initialJumpOffset.coerceIn(0, document.text.length)
+            }
             onInitialJumpHandled()
         }
     }
@@ -1482,7 +1493,10 @@ private fun ReaderScreen(
                             Icon(Icons.Filled.MenuBook, contentDescription = "Table of contents", tint = colors.foreground)
                         }
                     }
-                    IconButton(onClick = { showSearch = true }, enabled = content?.text?.isNotEmpty() == true) {
+                    IconButton(
+                        onClick = { showSearch = true },
+                        enabled = content?.text?.isNotEmpty() == true || book.format == "pdf",
+                    ) {
                         Icon(Icons.Default.Search, contentDescription = "Search", tint = colors.foreground)
                     }
                     IconButton(onClick = { quoteDraft = ""; showQuoteDialog = true }, enabled = content?.text?.isNotEmpty() == true) {
@@ -1569,9 +1583,38 @@ private fun ReaderScreen(
                     initialProgress = book.progress,
                     seekProgress = seekProgress,
                     seekVersion = seekVersion,
+                    jumpOffset = jumpOffset,
+                    highlights = book.highlights,
+                    searchQuery = pdfSearchQuery,
+                    searchRequest = pdfSearchRequest,
                     colors = colors,
                     settings = settings,
                     onProgress = { currentProgress = it; onProgress(it) },
+                    onSearchResult = { outcome ->
+                        val match = outcome.match
+                        if (match != null) {
+                            jumpOffset = PdfOffsetCodec.encode(match.pageIndex, match.start)
+                            searchMessage = "Match found on page ${match.pageIndex + 1}."
+                        } else if (!outcome.hasExtractableText) {
+                            searchMessage = "No selectable text was found. This may be a scanned PDF."
+                        } else {
+                            searchMessage = "No match found in this PDF."
+                        }
+                    },
+                    onSearchError = { message -> searchMessage = message },
+                    onHighlight = onHighlight,
+                    onCreateNote = { start, end, quote ->
+                        noteStart = start
+                        noteEnd = end
+                        noteQuote = quote
+                        noteDraft = ""
+                        showNoteEditor = true
+                    },
+                    onShareQuote = { quote ->
+                        quoteDraft = quote
+                        showQuoteDialog = true
+                    },
+                    onAskAI = { selectedText, nearbyContext -> askAi(selectedText, nearbyContext) },
                 )
                 else -> TextReader(
                     content = content,
@@ -1842,6 +1885,10 @@ private fun ReaderScreen(
                         val term = searchText.trim()
                         if (term.isBlank()) {
                             searchMessage = "Enter a word or phrase to search."
+                        } else if (book.format == "pdf") {
+                            pdfSearchQuery = term
+                            pdfSearchRequest++
+                            searchMessage = "Searching PDF text…"
                         } else {
                             val startAt = if (jumpOffset >= 0) {
                                 (jumpOffset + term.length).coerceAtMost(content.text.length)
@@ -2609,9 +2656,19 @@ private fun PdfReader(
     initialProgress: Float,
     seekProgress: Float,
     seekVersion: Int,
+    jumpOffset: Int,
+    highlights: List<HighlightRange>,
+    searchQuery: String,
+    searchRequest: Int,
     colors: ReaderColors,
     settings: ReaderSettings,
     onProgress: (Float) -> Unit,
+    onSearchResult: (PdfSearchOutcome) -> Unit,
+    onSearchError: (String) -> Unit,
+    onHighlight: (Int, Int, Long) -> Unit,
+    onCreateNote: (Int, Int, String) -> Unit,
+    onShareQuote: (String) -> Unit,
+    onAskAI: (String, String) -> Unit,
 ) {
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
@@ -2624,6 +2681,30 @@ private fun PdfReader(
     var zoom by remember(uri, pageIndex) { mutableFloatStateOf(1f) }
     var panX by remember(uri, pageIndex) { mutableFloatStateOf(0f) }
     var panY by remember(uri, pageIndex) { mutableFloatStateOf(0f) }
+
+    // PDFBox is initialized lazily by PdfTextSession. Merely opening a PDF continues
+    // using the existing PdfRenderer path and does not parse the document text.
+    val textSession = remember(uri) { PdfTextSession(context, uri) }
+    var textPage by remember(uri) { mutableStateOf<PdfTextPage?>(null) }
+    var requestedTextPage by remember(uri) { mutableIntStateOf(-1) }
+    var textLoadingPage by remember(uri) { mutableIntStateOf(-1) }
+    var textError by remember(uri) { mutableStateOf<String?>(null) }
+    var textErrorPage by remember(uri) { mutableIntStateOf(-1) }
+    var searchMatch by remember(uri) { mutableStateOf<PdfSearchMatch?>(null) }
+    var isSearching by remember(uri) { mutableStateOf(false) }
+    var lastSearchQuery by remember(uri) { mutableStateOf("") }
+    var lastSearchMatch by remember(uri) { mutableStateOf<PdfSearchMatch?>(null) }
+    val latestSearchQuery by rememberUpdatedState(searchQuery)
+
+    fun requestTextPage(targetPage: Int) {
+        if (targetPage !in 0 until pageCount) return
+        if (textPage?.pageIndex == targetPage) return
+        if (requestedTextPage == targetPage || textLoadingPage == targetPage) return
+        textError = null
+        textErrorPage = -1
+        requestedTextPage = targetPage
+    }
+
     val transformState = rememberTransformableState { zoomChange, panChange, _ ->
         val nextZoom = (zoom * zoomChange).coerceIn(1f, 4f)
         zoom = nextZoom
@@ -2672,15 +2753,82 @@ private fun PdfReader(
             pageIndex = (initialProgress.coerceIn(0f, 1f) * (pageCount - 1).coerceAtLeast(0)).roundToInt()
         }.onFailure { error -> pdfError = error.message ?: "Could not open PDF." }
     }
+
     LaunchedEffect(seekVersion, pageCount) {
         if (seekVersion > 0 && pageCount > 0) {
             pageIndex = (seekProgress.coerceIn(0f, 1f) * (pageCount - 1)).roundToInt()
         }
     }
+
+    // Reopen a saved PDF note or search hit using its virtual page/character offset.
+    LaunchedEffect(jumpOffset, pageCount) {
+        if (jumpOffset >= 0 && pageCount > 0) {
+            val targetPage = PdfOffsetCodec.pageIndex(jumpOffset)
+            if (targetPage in 0 until pageCount) {
+                pageIndex = targetPage
+                requestTextPage(targetPage)
+            }
+        }
+    }
+
+    // Persisted highlights need text geometry only for the page that is visible.
+    LaunchedEffect(pageIndex, highlights, pageCount) {
+        if (highlights.any { it.end > it.start && PdfOffsetCodec.pageIndex(it.start) == pageIndex }) {
+            requestTextPage(pageIndex)
+        }
+    }
+
+    LaunchedEffect(requestedTextPage) {
+        val target = requestedTextPage
+        if (target !in 0 until pageCount) return@LaunchedEffect
+        textLoadingPage = target
+        textError = null
+        textErrorPage = -1
+        try {
+            textPage = textSession.loadPage(target)
+        } catch (error: Exception) {
+            textError = error.message ?: "Could not extract text from this PDF page."
+            textErrorPage = target
+        } finally {
+            if (requestedTextPage == target) requestedTextPage = -1
+            if (textLoadingPage == target) textLoadingPage = -1
+        }
+    }
+
+    // PDF text search proceeds one page at a time; no text extraction happens on open.
+    LaunchedEffect(searchRequest, pageCount) {
+        if (searchRequest <= 0 || pageCount <= 0) return@LaunchedEffect
+        val query = latestSearchQuery.trim()
+        if (query.isBlank()) return@LaunchedEffect
+        isSearching = true
+        try {
+            val startOffset = if (lastSearchQuery == query && lastSearchMatch?.pageIndex == pageIndex) {
+                lastSearchMatch?.end
+            } else null
+            val outcome = textSession.findNext(query, pageIndex, startOffset)
+            lastSearchQuery = query
+            lastSearchMatch = outcome.match
+            searchMatch = outcome.match
+            outcome.match?.let { match ->
+                pageIndex = match.pageIndex
+                requestTextPage(match.pageIndex)
+            }
+            onSearchResult(outcome)
+        } catch (error: Exception) {
+            onSearchError(error.message ?: "Could not search this PDF.")
+        } finally {
+            isSearching = false
+        }
+    }
+
     val latestSession by rememberUpdatedState(sessionState.value)
     DisposableEffect(uri) {
         onDispose { latestSession?.close() }
     }
+    DisposableEffect(textSession) {
+        onDispose { textSession.close() }
+    }
+
     LaunchedEffect(sessionState.value, pageIndex, desiredWidth) {
         val session = sessionState.value ?: return@LaunchedEffect
         val result = runCatching { withContext(Dispatchers.IO) { session.render(pageIndex, desiredWidth) } }
@@ -2691,35 +2839,80 @@ private fun PdfReader(
         }.onFailure { error -> pdfError = error.message ?: "Could not render this PDF page." }
     }
 
-    Box(Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 8.dp)
-        .transformable(state = transformState)
-        .pointerInput(pageIndex, pageCount, zoom) {
-            detectHorizontalDragGestures(
-                onHorizontalDrag = { _, amount -> dragAmount += amount },
-                onDragEnd = {
-                    if (zoom <= 1.01f) {
-                        if (dragAmount < -55f) pageIndex = (pageIndex + 1).coerceAtMost(pageCount - 1)
-                        if (dragAmount > 55f) pageIndex = (pageIndex - 1).coerceAtLeast(0)
-                    }
-                    dragAmount = 0f
-                },
-                onDragCancel = { dragAmount = 0f },
-            )
-        }, contentAlignment = Alignment.Center) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .padding(horizontal = 8.dp, vertical = 8.dp)
+            .transformable(state = transformState)
+            .pointerInput(pageIndex, pageCount, zoom) {
+                detectHorizontalDragGestures(
+                    onHorizontalDrag = { _, amount -> dragAmount += amount },
+                    onDragEnd = {
+                        if (zoom <= 1.01f) {
+                            if (dragAmount < -55f) pageIndex = (pageIndex + 1).coerceAtMost(pageCount - 1)
+                            if (dragAmount > 55f) pageIndex = (pageIndex - 1).coerceAtLeast(0)
+                        }
+                        dragAmount = 0f
+                    },
+                    onDragCancel = { dragAmount = 0f },
+                )
+            },
+        contentAlignment = Alignment.Center,
+    ) {
         val image = bitmap
         if (pdfError != null) {
             Text(pdfError.orEmpty(), color = colors.foreground, modifier = Modifier.align(Alignment.Center).padding(24.dp))
         } else if (image == null) {
             CircularProgressIndicator(color = BrandAccent)
         } else {
-            Image(bitmap = image.asImageBitmap(), contentDescription = "Page ${pageIndex + 1} of PDF",
-                modifier = Modifier.fillMaxSize().graphicsLayer(scaleX = zoom, scaleY = zoom, translationX = panX, translationY = panY),
-                colorFilter = pdfColorFilter,
-                contentScale = androidx.compose.ui.layout.ContentScale.Fit)
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .graphicsLayer(
+                        scaleX = zoom,
+                        scaleY = zoom,
+                        translationX = panX,
+                        translationY = panY,
+                    ),
+            ) {
+                Image(
+                    bitmap = image.asImageBitmap(),
+                    contentDescription = "Page ${pageIndex + 1} of PDF",
+                    modifier = Modifier.fillMaxSize(),
+                    colorFilter = pdfColorFilter,
+                    contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                )
+                PdfTextInteractionOverlay(
+                    pageIndex = pageIndex,
+                    bitmap = image,
+                    pageText = textPage,
+                    isPreparing = textLoadingPage == pageIndex || isSearching,
+                    textError = textError.takeIf { textErrorPage == pageIndex },
+                    highlights = highlights,
+                    searchMatch = searchMatch,
+                    foreground = colors.foreground,
+                    secondary = colors.secondary,
+                    divider = colors.divider,
+                    barBackground = colors.background,
+                    onRequestText = ::requestTextPage,
+                    onHighlight = onHighlight,
+                    onCreateNote = onCreateNote,
+                    onShareQuote = onShareQuote,
+                    onAskAI = onAskAI,
+                )
+            }
         }
-        Text("${pageIndex + 1} / ${pageCount.coerceAtLeast(1)}", modifier = Modifier.align(Alignment.BottomCenter)
-            .clip(RoundedCornerShape(20.dp)).background(colors.background.copy(alpha = 0.88f)).padding(horizontal = 12.dp, vertical = 6.dp),
-            color = colors.secondary, fontSize = 11.sp)
+
+        Text(
+            "${pageIndex + 1} / ${pageCount.coerceAtLeast(1)}",
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .clip(RoundedCornerShape(20.dp))
+                .background(colors.background.copy(alpha = 0.88f))
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            color = colors.secondary,
+            fontSize = 11.sp,
+        )
         Row(Modifier.align(Alignment.CenterEnd), verticalAlignment = Alignment.CenterVertically) {
             TextButtonLike(text = "‹", onClick = { pageIndex = (pageIndex + 1).coerceAtMost(pageCount - 1) })
         }
@@ -2757,33 +2950,38 @@ private fun ReaderSettingsSheet(
                 FilterChip(selected = settings.mode == ReaderMode.SCROLL, enabled = !isPdf, onClick = { onChange(settings.copy(mode = ReaderMode.SCROLL)) }, label = { Text("Scroll mode") })
             }
             if (isPdf) {
-                Text("PDFs use fixed pages and support pinch-to-zoom.", fontSize = 11.sp, color = Color(0xFF777168))
+                Text(
+                    "Original PDF layout is preserved. Its embedded typography cannot be changed here; text reflow is a separate optional mode.",
+                    fontSize = 11.sp,
+                    lineHeight = 16.sp,
+                    color = Color(0xFF777168),
+                )
             }
             Spacer(Modifier.height(12.dp))
             SettingLabel("Text size · ${settings.fontSize.roundToInt()}")
-            Slider(value = settings.fontSize, onValueChange = { onChange(settings.copy(fontSize = it)) }, valueRange = 14f..36f, steps = 21)
+            Slider(value = settings.fontSize, onValueChange = { onChange(settings.copy(fontSize = it)) }, enabled = !isPdf, valueRange = 14f..36f, steps = 21)
             SettingLabel("Persian typeface")
             Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                FilterChip(selected = settings.persianFontFamily == "naskh", onClick = { onChange(settings.copy(persianFontFamily = "naskh")) }, label = { Text("Naskh") })
-                FilterChip(selected = settings.persianFontFamily == "arabic-sans", onClick = { onChange(settings.copy(persianFontFamily = "arabic-sans")) }, label = { Text("Arabic Sans") })
-                FilterChip(selected = settings.persianFontFamily == "system", onClick = { onChange(settings.copy(persianFontFamily = "system")) }, label = { Text("System") })
+                FilterChip(selected = settings.persianFontFamily == "naskh", onClick = { onChange(settings.copy(persianFontFamily = "naskh")) }, enabled = !isPdf, label = { Text("Naskh") })
+                FilterChip(selected = settings.persianFontFamily == "arabic-sans", onClick = { onChange(settings.copy(persianFontFamily = "arabic-sans")) }, enabled = !isPdf, label = { Text("Arabic Sans") })
+                FilterChip(selected = settings.persianFontFamily == "system", onClick = { onChange(settings.copy(persianFontFamily = "system")) }, enabled = !isPdf, label = { Text("System") })
             }
-            OutlinedButton(onClick = onPickPersianFont, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) {
+            OutlinedButton(onClick = onPickPersianFont, enabled = !isPdf, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) {
                 Text(if (settings.persianFontFamily.startsWith("custom:")) "Change Persian font" else "Import Persian font (TTF / OTF)")
             }
             Spacer(Modifier.height(10.dp))
             SettingLabel("English / Latin typeface")
             Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                FilterChip(selected = settings.fontFamily == "serif", onClick = { onChange(settings.copy(fontFamily = "serif")) }, label = { Text("Serif") })
-                FilterChip(selected = settings.fontFamily == "sans", onClick = { onChange(settings.copy(fontFamily = "sans")) }, label = { Text("Sans") })
-                FilterChip(selected = settings.fontFamily == "mono", onClick = { onChange(settings.copy(fontFamily = "mono")) }, label = { Text("Mono") })
+                FilterChip(selected = settings.fontFamily == "serif", onClick = { onChange(settings.copy(fontFamily = "serif")) }, enabled = !isPdf, label = { Text("Serif") })
+                FilterChip(selected = settings.fontFamily == "sans", onClick = { onChange(settings.copy(fontFamily = "sans")) }, enabled = !isPdf, label = { Text("Sans") })
+                FilterChip(selected = settings.fontFamily == "mono", onClick = { onChange(settings.copy(fontFamily = "mono")) }, enabled = !isPdf, label = { Text("Mono") })
             }
-            OutlinedButton(onClick = onPickEnglishFont, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) {
+            OutlinedButton(onClick = onPickEnglishFont, enabled = !isPdf, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) {
                 Text(if (settings.fontFamily.startsWith("custom:")) "Change English font" else "Import English font (TTF / OTF)")
             }
             Spacer(Modifier.height(10.dp))
             SettingLabel("Line spacing · ${String.format("%.1f", settings.lineSpacing)}")
-            Slider(value = settings.lineSpacing, onValueChange = { onChange(settings.copy(lineSpacing = it)) }, valueRange = 1.25f..2.2f)
+            Slider(value = settings.lineSpacing, onValueChange = { onChange(settings.copy(lineSpacing = it)) }, enabled = !isPdf, valueRange = 1.25f..2.2f)
             SettingLabel("Page margin · ${settings.pageMargin.roundToInt()}")
             Slider(value = settings.pageMargin, onValueChange = { onChange(settings.copy(pageMargin = it)) }, valueRange = 8f..42f)
             Spacer(Modifier.height(8.dp))
