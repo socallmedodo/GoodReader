@@ -4,11 +4,16 @@ import android.graphics.Bitmap
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Modifier
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -33,9 +38,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.goodreader.app.data.PdfOffsetCodec
@@ -75,7 +78,6 @@ internal fun PdfTextInteractionOverlay(
     var selectionAnchorStart by remember(pageIndex) { mutableIntStateOf(-1) }
     var selectionAnchorEnd by remember(pageIndex) { mutableIntStateOf(-1) }
     var pendingPoint by remember(pageIndex) { mutableStateOf<Pair<Float, Float>?>(null) }
-    var canvasSize by remember(pageIndex) { mutableStateOf(IntSize.Zero) }
 
     fun applyWordSelection(textPage: PdfTextPage, character: Int) {
         val word = textPage.wordRangeAt(character) ?: return
@@ -92,11 +94,10 @@ internal fun PdfTextInteractionOverlay(
         pendingPoint = null
     }
 
-    Box(Modifier) {
+    Box(Modifier.fillMaxSize()) {
         Canvas(
             modifier = Modifier
-                .matchParentSize()
-                .onSizeChanged { canvasSize = it }
+                .fillMaxSize()
                 .pointerInput(pageIndex, pageText, bitmap.width, bitmap.height) {
                     detectDragGesturesAfterLongPress(
                         onDragStart = { point ->
