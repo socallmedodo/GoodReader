@@ -45,6 +45,9 @@ jobs:
       - name: Test and build the finalization APK
         run: gradle testDebugUnitTest assembleDebug
 
+      - name: Verify finalization source version
+        run: grep -q 'versionName = "1.2.1"' app/build.gradle.kts
+
       - name: Verify the original feature-branch signing certificate
         shell: bash
         run: |
@@ -60,6 +63,6 @@ jobs:
       - name: Upload compatibility APK
         uses: actions/upload-artifact@v4
         with:
-          name: GoodReader-1.2.0-compatible-apk
+          name: GoodReader-1.2.1-performance-compatible-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
