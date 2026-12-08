@@ -194,21 +194,21 @@ private suspend fun loadBookHighlightEntries(
             ranges.map { range ->
                 val firstPageIndex = PdfOffsetCodec.pageIndex(range.start)
                 val lastPageIndex = PdfOffsetCodec.pageIndex((range.end - 1).coerceAtLeast(range.start))
-                val excerpt = buildString {
-                    for (pageIndex in firstPageIndex..lastPageIndex) {
-                        val page = session.loadPage(pageIndex)
-                        val start = if (pageIndex == firstPageIndex) {
-                            PdfOffsetCodec.characterOffset(range.start).coerceIn(0, page.text.length)
-                        } else 0
-                        val end = if (pageIndex == lastPageIndex) {
-                            PdfOffsetCodec.characterOffset(range.end).coerceIn(0, page.text.length)
-                        } else page.text.length
-                        if (end > start) {
-                            if (isNotEmpty()) append('\n')
-                            append(page.text.substring(start, end))
-                        }
+                val excerptBuilder = StringBuilder()
+                for (pageIndex in firstPageIndex..lastPageIndex) {
+                    val page = session.loadPage(pageIndex)
+                    val start = if (pageIndex == firstPageIndex) {
+                        PdfOffsetCodec.characterOffset(range.start).coerceIn(0, page.text.length)
+                    } else 0
+                    val end = if (pageIndex == lastPageIndex) {
+                        PdfOffsetCodec.characterOffset(range.end).coerceIn(0, page.text.length)
+                    } else page.text.length
+                    if (end > start) {
+                        if (excerptBuilder.isNotEmpty()) excerptBuilder.append('\\n')
+                        excerptBuilder.append(page.text.substring(start, end))
                     }
-                }.trim()
+                }
+                val excerpt = excerptBuilder.toString().trim()
                 BookHighlightEntry(
                     range = range,
                     excerpt = excerpt.ifBlank { "No selectable text was extracted for this saved location." },
