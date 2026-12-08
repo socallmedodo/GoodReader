@@ -1,0 +1,44 @@
+name: Fix GoodReader Web TypeScript Errors
+on:
+  push:
+    paths:
+      - '.github/workflows/fix-web-types.yml'
+permissions:
+  contents: write
+jobs:
+  fix:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: feature/web-pwa
+      - name: Patch strict TypeScript errors
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("web/src/App.tsx")
+          s = p.read_text()
+          s = s.replace(
+              'const language = String(book?.package?.metadata?.language ?? book?.packaging?.metadata?.language ?? "");',
+              'const language = String((book as any)?.package?.metadata?.language ?? (book as any)?.packaging?.metadata?.language ?? "");'
+          )
+          s = s.replace(
+              'for (const item of items.filter(entry => entry.type === "highlight" && entry.cfi)) {\n        try { rendition.annotations.add("highlight", item.cfi, {}, () => undefined, item.id, { fill: item.color ?? HIGHLIGHT_COLORS[0], "fill-opacity": "0.38", "mix-blend-mode": "multiply" }); } catch { /* skip stale CFI */ }\n      }',
+              'for (const item of items.filter(entry => entry.type === "highlight" && entry.cfi)) {\n        if (!item.cfi) continue;\n        try { rendition.annotations.add("highlight", item.cfi, {}, () => undefined, item.id, { fill: item.color ?? HIGHLIGHT_COLORS[0], "fill-opacity": "0.38", "mix-blend-mode": "multiply" }); } catch { /* skip stale CFI */ }\n      }'
+          )
+          s = s.replace(
+              'const outline = await pdfDocRef.current?.getOutline();',
+              'const pdfDocument = pdfDocRef.current;\n        if (!pdfDocument) return;\n        const outline = await pdfDocument.getOutline();'
+          )
+          s = s.replace(
+              'const dest = typeof node.dest === "string" ? await pdfDocRef.current?.getDestination(node.dest) : node.dest;\n              if (dest?.[0]) page = (await pdfDocRef.current?.getPageIndex(dest[0])) + 1;',
+              'const dest = typeof node.dest === "string" ? await pdfDocument.getDestination(node.dest) : node.dest;\n              if (dest?.[0]) page = (await pdfDocument.getPageIndex(dest[0])) + 1;'
+          )
+          p.write_text(s)
+          PY
+          git rm .github/workflows/fix-web-types.yml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add web/src/App.tsx
+          git commit -m "Fix web reader TypeScript strictness"
+          git push origin HEAD:feature/web-pwa
