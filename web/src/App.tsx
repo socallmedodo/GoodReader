@@ -190,7 +190,7 @@ export default function App() {
     const rendition = book.renderTo(epubHost.current, { width: "100%", height: "100%", spread: "none", flow: prefs.flow, allowScriptedContent: false });
     epubBookRef.current = book; renditionRef.current = rendition;
     const applyTheme = () => {
-      const language = String(book?.package?.metadata?.language ?? book?.packaging?.metadata?.language ?? "");
+      const language = String((book as any)?.package?.metadata?.language ?? (book as any)?.packaging?.metadata?.language ?? "");
       const autoDirection = /^(fa|ar|he|ur|ps|sd)([-_]|$)/i.test(language) ? "rtl" : "ltr";
       const direction = prefs.direction === "auto" ? autoDirection : prefs.direction;
       rendition.themes.default({
@@ -212,6 +212,7 @@ export default function App() {
     void rendition.display(reader.book.progress || undefined).then(() => {
       applyTheme();
       for (const item of items.filter(entry => entry.type === "highlight" && entry.cfi)) {
+        if (!item.cfi) continue;
         try { rendition.annotations.add("highlight", item.cfi, {}, () => undefined, item.id, { fill: item.color ?? HIGHLIGHT_COLORS[0], "fill-opacity": "0.38", "mix-blend-mode": "multiply" }); } catch { /* skip stale CFI */ }
       }
       const tocEntries = (book.navigation?.toc ?? []) as TocEntry[];
@@ -243,14 +244,16 @@ export default function App() {
     if (!reader || reader.book.format !== "pdf") return;
     void (async () => {
       try {
-        const outline = await pdfDocRef.current?.getOutline();
+        const pdfDocument = pdfDocRef.current;
+        if (!pdfDocument) return;
+        const outline = await pdfDocument.getOutline();
         const flattened: TocEntry[] = [];
         const walk = async (nodes: any[]) => {
           for (const node of nodes ?? []) {
             let page: number | undefined;
             try {
-              const dest = typeof node.dest === "string" ? await pdfDocRef.current?.getDestination(node.dest) : node.dest;
-              if (dest?.[0]) page = (await pdfDocRef.current?.getPageIndex(dest[0])) + 1;
+              const dest = typeof node.dest === "string" ? await pdfDocument.getDestination(node.dest) : node.dest;
+              if (dest?.[0]) page = (await pdfDocument.getPageIndex(dest[0])) + 1;
             } catch { /* invalid outline target */ }
             flattened.push({ label: node.title || "Untitled", page });
             if (node.items?.length) await walk(node.items);
