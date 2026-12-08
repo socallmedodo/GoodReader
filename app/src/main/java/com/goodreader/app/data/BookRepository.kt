@@ -13,6 +13,7 @@ class BookRepository(context: Context) {
         .map { book ->
             val progressKey = progressKey(book.id)
             val lastOpenedKey = lastOpenedKey(book.id)
+            val readingSecondsKey = readingSecondsKey(book.id)
             book.copy(
                 progress = if (preferences.contains(progressKey)) {
                     preferences.getFloat(progressKey, book.progress).coerceIn(0f, 1f)
@@ -20,6 +21,9 @@ class BookRepository(context: Context) {
                 lastOpened = if (preferences.contains(lastOpenedKey)) {
                     preferences.getLong(lastOpenedKey, book.lastOpened).coerceAtLeast(0L)
                 } else book.lastOpened,
+                totalReadingSeconds = if (preferences.contains(readingSecondsKey)) {
+                    preferences.getLong(readingSecondsKey, book.totalReadingSeconds).coerceAtLeast(0L)
+                } else book.totalReadingSeconds,
             )
         }
         .sortedByDescending { it.lastOpened }
@@ -85,13 +89,25 @@ class BookRepository(context: Context) {
         return folder
     }
 
-    fun addReadingTime(bookId: String, seconds: Long): List<LibraryBook> {
-        if (seconds <= 0L) return load()
-        val changed = load().map { book ->
-            if (book.id == bookId) book.copy(totalReadingSeconds = (book.totalReadingSeconds + seconds).coerceAtLeast(0L)) else book
+    /**
+     * Records time without decoding and rewriting the entire library JSON on every timer tick.
+     * The sidecar value is merged into the book model by [load] and included in SharedPreferences backups.
+     */
+    fun recordReadingTime(bookId: String, seconds: Long) {
+        if (seconds <= 0L) return
+        val key = readingSecondsKey(bookId)
+        val current = if (preferences.contains(key)) {
+            preferences.getLong(key, 0L)
+        } else {
+            ModelJson.decodeBooks(preferences.getString(KEY_BOOKS, null))
+                .firstOrNull { it.id == bookId }?.totalReadingSeconds ?: 0L
         }
-        save(changed)
-        return changed.sortedByDescending { it.lastOpened }
+        preferences.edit().putLong(key, (current + seconds).coerceAtLeast(0L)).apply()
+    }
+
+    fun addReadingTime(bookId: String, seconds: Long): List<LibraryBook> {
+        recordReadingTime(bookId, seconds)
+        return load()
     }
 
     fun renameFolder(folderId: String, name: String): List<LibraryFolder> {
@@ -133,12 +149,14 @@ class BookRepository(context: Context) {
         bookIds.forEach { bookId ->
             editor.remove(progressKey(bookId))
             editor.remove(lastOpenedKey(bookId))
+            editor.remove(readingSecondsKey(bookId))
         }
         editor.apply()
     }
 
     private fun progressKey(bookId: String) = "reading_progress:$bookId"
     private fun lastOpenedKey(bookId: String) = "reading_last_opened:$bookId"
+    private fun readingSecondsKey(bookId: String) = "reading_seconds:$bookId"
 
     private fun saveFolders(folders: List<LibraryFolder>) {
         preferences.edit().putString(KEY_FOLDERS, ModelJson.encodeFolders(folders)).apply()
