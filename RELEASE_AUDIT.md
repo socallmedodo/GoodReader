@@ -34,7 +34,9 @@ This audit reflects source inspection. It does not claim that every device-speci
 - Global library settings expose default reader mode, theme, text size, keep-screen-on, and About information.
 - ZIP backup/restore covers library metadata, folders, reading settings, AI endpoint and custom fonts, with size and schema validation.
 - Unit tests cover library sorting, time formatting, persisted book data, legacy data defaults and malformed stored JSON.
-- Debug CI is configured to run `testDebugUnitTest` before building the APK.
+- Android version is now `1.2.0` (versionCode `3`); the release build type uses a configurable permanent signing key and keeps minification disabled for the first stable release.
+- CI runs `testDebugUnitTest` and always uploads a debug APK; when all four release-signing secrets are configured, it additionally builds and uploads a signed release APK.
+- The workflow has read-only repository permissions. Only the internet permission is declared in the Android manifest; cleartext HTTP traffic is disabled.
 
 ## Known product limitations (not hidden)
 
@@ -57,9 +59,15 @@ gradle testDebugUnitTest assembleDebug
 
 The CI result and uploaded APK should be checked for the latest branch commit before sharing a candidate build.
 
+## Signing and distribution
+
+See [RELEASE_SIGNING.md](RELEASE_SIGNING.md) for generating a permanent signing key, storing it in GitHub Actions secrets, and safely migrating from a debug install. The release APK is intentionally not published to a public store by CI.
+
 ## Manual release checklist
 
-- [ ] Install the candidate over the existing GoodReader installation; verify no data loss.
+- [ ] Configure the four signing secrets and verify CI produces both debug and signed release APK artifacts.
+- [ ] Before the first release-key install, export a fresh in-app backup and keep original source books; uninstall the debug-signed build, install the signed release APK, restore metadata, and re-import source files if needed.
+- [ ] Install subsequent release builds over the previous release-signed build; verify no data loss.
 - [ ] Import one PDF, EPUB, DOCX and TXT from different Android document providers; edit titles/authors and verify author search and sorting.
 - [ ] Confirm unsupported file extensions are rejected with a clear message.
 - [ ] Open a large EPUB/TXT and verify the UI remains responsive while pagination runs.
