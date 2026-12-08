@@ -35,7 +35,7 @@ This audit reflects source inspection. It does not claim that every device-speci
 - ZIP backup/restore covers library metadata, folders, reading settings, AI endpoint and custom fonts, with size and schema validation.
 - Unit tests cover library sorting, time formatting, persisted book data, legacy data defaults and malformed stored JSON.
 - Android version is now `1.2.0` (versionCode `3`); the release build type uses a configurable permanent signing key and keeps minification disabled for the first stable release.
-- CI runs `testDebugUnitTest` and always uploads a debug APK; when all four release-signing secrets are configured, it additionally builds and uploads a signed release APK.
+- CI runs `testDebugUnitTest`, always uploads a debug APK, and compiles the release variant on every run. Before permanent signing secrets exist, a temporary CI-only key validates the release build but its APK is never uploaded; when all four permanent secrets are configured, CI uploads the signed release APK.
 - The workflow has read-only repository permissions. Only the internet permission is declared in the Android manifest; cleartext HTTP traffic is disabled.
 
 ## Known product limitations (not hidden)
