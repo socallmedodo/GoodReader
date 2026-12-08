@@ -167,6 +167,9 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.util.concurrent.atomic.AtomicReference
 import com.goodreader.app.data.BookRepository
 import com.goodreader.app.data.ReadingStatsRepository
 import com.goodreader.app.data.AiInsightClient
@@ -252,6 +255,50 @@ fun GoodReaderApp() {
         }
     }
     val activeBook = library.firstOrNull { it.id == selectedBookId }
+    // Reading progress is coalesced in memory; persisting the full library JSON on every
+    // scroll-percent update used to trigger repeated main-screen recompositions and jank.
+    val pendingProgress = remember { AtomicReference<Pair<String, Float>?>(null) }
+    val progressWriteMutex = remember { Mutex() }
+
+    suspend fun flushPendingProgress(reloadLibrary: Boolean = false): List<LibraryBook>? =
+        progressWriteMutex.withLock {
+            val pending = pendingProgress.getAndSet(null)
+            if (pending != null) {
+                withContext(Dispatchers.IO) {
+                    repository.updateProgress(pending.first, pending.second)
+                }
+            }
+            if (reloadLibrary) withContext(Dispatchers.IO) { repository.load() } else null
+        }
+
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(2_500)
+            flushPendingProgress()
+        }
+    }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) {
+                libraryScope.launch { flushPendingProgress() }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    fun closeReader() {
+        if (selectedBookId == null) return
+        // Remove the reader first so no new progress events arrive while the final value is saved.
+        selectedBookId = null
+        libraryScope.launch {
+            library = flushPendingProgress(reloadLibrary = true) ?: library
+            dailyReadingStats = withContext(Dispatchers.IO) { readingStatsRepository.load() }
+            pendingNoteJump = null
+        }
+    }
 
     LaunchedEffect(settings) { saveSettings(context, settings) }
     LaunchedEffect(activeBook?.uri) {
@@ -299,7 +346,7 @@ fun GoodReaderApp() {
         }
     }
 
-    BackHandler(enabled = selectedBookId != null) { selectedBookId = null }
+    BackHandler(enabled = selectedBookId != null) { closeReader() }
 
     MaterialTheme(
         colorScheme = lightColorScheme(
@@ -381,7 +428,7 @@ fun GoodReaderApp() {
                     loading = loading,
                     settings = settings,
                     onSettingsChange = { settings = it },
-                    onBack = { selectedBookId = null; pendingNoteJump = null },
+                    onBack = { closeReader() },
                     initialJumpOffset = pendingNoteJump?.takeIf { it.first == activeBook.id }?.second,
                     onInitialJumpHandled = { pendingNoteJump = null },
                     onSaveNote = { note ->
@@ -390,7 +437,7 @@ fun GoodReaderApp() {
                         }
                     },
                     onProgress = { progress ->
-                        library = repository.update(activeBook.id) { it.copy(progress = progress, lastOpened = System.currentTimeMillis()) }
+                        pendingProgress.set(activeBook.id to progress.coerceIn(0f, 1f))
                     },
                     onReadingTime = { seconds ->
                         library = repository.addReadingTime(activeBook.id, seconds)
@@ -496,24 +543,32 @@ private fun LibraryScreen(
     var showGoalDialog by remember { mutableStateOf(false) }
     var goalDraft by remember(dailyStats.goalMinutes) { mutableFloatStateOf(dailyStats.goalMinutes.toFloat()) }
 
-    val folderBooks = selectedFolderId?.let { folderId -> books.filter { it.folderId == folderId } } ?: books
-    val sortedFolderBooks = sortLibraryBooks(
-        folderBooks,
-        when (sortBy) {
-            "title" -> LibrarySortOrder.TITLE
-            "progress" -> LibrarySortOrder.PROGRESS
-            "author" -> LibrarySortOrder.AUTHOR
-            else -> LibrarySortOrder.RECENT
-        },
-    )
-    val filtered = sortedFolderBooks.filter {
-        it.title.contains(query, ignoreCase = true) ||
-            it.author.contains(query, ignoreCase = true) ||
-            it.format.contains(query, ignoreCase = true)
+    val folderBooks = remember(books, selectedFolderId) {
+        selectedFolderId?.let { folderId -> books.filter { it.folderId == folderId } } ?: books
     }
-    val recentBook = folderBooks.maxByOrNull { it.lastOpened }
-    val noteEntries = books.flatMap { book -> book.notes.map { note -> book to note } }
-        .sortedByDescending { it.second.createdAt }
+    val sortedFolderBooks = remember(folderBooks, sortBy) {
+        sortLibraryBooks(
+            folderBooks,
+            when (sortBy) {
+                "title" -> LibrarySortOrder.TITLE
+                "progress" -> LibrarySortOrder.PROGRESS
+                "author" -> LibrarySortOrder.AUTHOR
+                else -> LibrarySortOrder.RECENT
+            },
+        )
+    }
+    val filtered = remember(sortedFolderBooks, query) {
+        sortedFolderBooks.filter {
+            it.title.contains(query, ignoreCase = true) ||
+                it.author.contains(query, ignoreCase = true) ||
+                it.format.contains(query, ignoreCase = true)
+        }
+    }
+    val recentBook = remember(folderBooks) { folderBooks.maxByOrNull { it.lastOpened } }
+    val noteEntries = remember(books) {
+        books.flatMap { book -> book.notes.map { note -> book to note } }
+            .sortedByDescending { it.second.createdAt }
+    }
 
     LaunchedEffect(selectedFolderId) {
         selectedBookIds = emptySet()
@@ -2118,24 +2173,29 @@ private fun TextReader(
             settings.lineSpacing,
             settings.fontFamily,
             settings.persianFontFamily,
+            settings.mode,
             pageWidthPx,
             pageHeightPx,
             density.density,
             isRtl,
         ) {
-            value = emptyList()
-            value = withContext(Dispatchers.Default) {
-                paginateText(
-                    text = content.text,
-                    fontSizeSp = settings.fontSize,
-                    lineSpacing = settings.lineSpacing,
-                    widthPx = pageWidthPx,
-                    heightPx = pageHeightPx,
-                    typeface = englishTypeface,
-                    persianTypeface = persianTypeface,
-                    density = density.density,
-                    isRtl = isRtl,
-                )
+            value = if (settings.mode == ReaderMode.PAGE) {
+                withContext(Dispatchers.Default) {
+                    paginateText(
+                        text = content.text,
+                        fontSizeSp = settings.fontSize,
+                        lineSpacing = settings.lineSpacing,
+                        widthPx = pageWidthPx,
+                        heightPx = pageHeightPx,
+                        typeface = englishTypeface,
+                        persianTypeface = persianTypeface,
+                        density = density.density,
+                        isRtl = isRtl,
+                    )
+                }
+            } else {
+                // Scroll mode renders one continuous text view and does not need page layout.
+                emptyList()
             }
         }
         val pages = pagesState.value
@@ -2194,7 +2254,7 @@ private fun TextReader(
             }
         }
         LaunchedEffect(jumpOffset, pages.size, settings.mode, content.text) {
-            if (jumpOffset >= 0 && pages.isNotEmpty()) {
+            if (jumpOffset >= 0 && (settings.mode == ReaderMode.SCROLL || pages.isNotEmpty())) {
                 if (settings.mode == ReaderMode.PAGE) {
                     val target = pages.indexOfFirst { jumpOffset >= it.start && jumpOffset < it.end }
                         .let { if (it < 0) pages.lastIndex.coerceAtLeast(0) else it }
