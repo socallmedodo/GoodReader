@@ -1,6 +1,12 @@
 name: Deploy GoodReader Web to Cloudflare Worker
 
 on:
+  push:
+    branches:
+      - feature/web-pwa
+    paths:
+      - 'web/**'
+      - '.github/workflows/web-deploy.yml'
   workflow_dispatch:
 
 permissions:
