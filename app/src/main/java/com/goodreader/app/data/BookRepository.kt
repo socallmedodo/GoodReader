@@ -10,7 +10,30 @@ class BookRepository(context: Context) {
     private val preferences = context.getSharedPreferences("goodreader_library", Context.MODE_PRIVATE)
 
     fun load(): List<LibraryBook> = ModelJson.decodeBooks(preferences.getString(KEY_BOOKS, null))
+        .map { book ->
+            val progressKey = progressKey(book.id)
+            val lastOpenedKey = lastOpenedKey(book.id)
+            book.copy(
+                progress = if (preferences.contains(progressKey)) {
+                    preferences.getFloat(progressKey, book.progress).coerceIn(0f, 1f)
+                } else book.progress,
+                lastOpened = if (preferences.contains(lastOpenedKey)) {
+                    preferences.getLong(lastOpenedKey, book.lastOpened).coerceAtLeast(0L)
+                } else book.lastOpened,
+            )
+        }
         .sortedByDescending { it.lastOpened }
+
+    /**
+     * Stores frequently changing reading position separately from the full library JSON.
+     * This keeps scroll/page progress updates cheap and avoids rewriting notes and highlights.
+     */
+    fun updateProgress(bookId: String, progress: Float) {
+        preferences.edit()
+            .putFloat(progressKey(bookId), progress.coerceIn(0f, 1f))
+            .putLong(lastOpenedKey(bookId), System.currentTimeMillis())
+            .apply()
+    }
 
     fun addOrTouch(book: LibraryBook): List<LibraryBook> {
         val current = load().toMutableList()
@@ -45,6 +68,7 @@ class BookRepository(context: Context) {
     fun remove(bookId: String): List<LibraryBook> {
         val changed = load().filterNot { it.id == bookId }
         save(changed)
+        clearProgressMetadata(setOf(bookId))
         return changed
     }
 
@@ -99,8 +123,22 @@ class BookRepository(context: Context) {
     fun removeBooks(bookIds: Set<String>): List<LibraryBook> {
         val changed = load().filterNot { it.id in bookIds }
         save(changed)
+        clearProgressMetadata(bookIds)
         return changed.sortedByDescending { it.lastOpened }
     }
+
+    private fun clearProgressMetadata(bookIds: Set<String>) {
+        if (bookIds.isEmpty()) return
+        val editor = preferences.edit()
+        bookIds.forEach { bookId ->
+            editor.remove(progressKey(bookId))
+            editor.remove(lastOpenedKey(bookId))
+        }
+        editor.apply()
+    }
+
+    private fun progressKey(bookId: String) = "reading_progress:$bookId"
+    private fun lastOpenedKey(bookId: String) = "reading_last_opened:$bookId"
 
     private fun saveFolders(folders: List<LibraryFolder>) {
         preferences.edit().putString(KEY_FOLDERS, ModelJson.encodeFolders(folders)).apply()
