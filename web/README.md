@@ -42,3 +42,6 @@ Then run the **Deploy GoodReader Web** workflow manually from the GitHub Actions
 ## iPhone installation
 
 Once deployed to HTTPS, open the site in Safari, tap Share, then **Add to Home Screen**. iOS PWA storage is browser-managed and can be evicted by the operating system; keep original book files backed up elsewhere.
+
+
+Direct-upload package workflow is available in GitHub Actions.
